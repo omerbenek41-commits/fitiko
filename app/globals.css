@@ -9,6 +9,10 @@ html {
   scrollbar-gutter: stable;
   /* iOS yatay çevirmede yazıları kendiliğinden büyütmesin */
   -webkit-text-size-adjust: 100%;
+  /* iPhone ana ekran uygulamasında (durum çubuğu saydam) kaydırılamayan kısa sayfalarda iOS, alttaki sabit
+     menüyü durum çubuğu yüksekliği kadar yukarıda çiziyor. Sayfa her zaman ekran + durum çubuğu kadar uzun
+     olunca menü ekranın en altına oturuyor. */
+  min-height: calc(100% + env(safe-area-inset-top));
 }
 /* Alt menü kendi katmanında çizilsin: iOS'ta kaydırma/ekran değişiminde zıplamasın */
 .bottom-nav { transform: translateZ(0); -webkit-backface-visibility: hidden; backface-visibility: hidden; }
