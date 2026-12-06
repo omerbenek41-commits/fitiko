@@ -3,11 +3,11 @@ import type { Metadata, Viewport } from "next";
 import SW from "./sw";
 
 export const metadata: Metadata = {
-  title: "FitTakip",
-  description: "Çevrimdışı beslenme, antrenman ve gelişim takibi",
+  title: "PT-Flow",
+  description: "Antrenör & öğrenci yönetim sistemi: program, beslenme, randevu ve gelişim takibi",
   manifest: "./manifest.webmanifest",
   icons: { icon: "./icon.svg", apple: "./icon.svg" },
-  appleWebApp: { capable: true, title: "FitTakip", statusBarStyle: "black-translucent" },
+  appleWebApp: { capable: true, title: "PT-Flow", statusBarStyle: "black-translucent" },
 };
 export const viewport: Viewport = { width: "device-width", initialScale: 1, viewportFit: "cover", themeColor: "#0d0f0e" };
 

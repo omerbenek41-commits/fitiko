@@ -1,0 +1,358 @@
+"use client";
+import { useEffect, useMemo, useState } from "react";
+import { api, getConn, resetDemo, setConn, setSession } from "@/lib/api";
+import { SHORT, WEEK, ago, longToday, nowHm, prettyDay, today } from "@/lib/date";
+import { STATUS_CLS, STATUS_LABEL, type Appointment, type Availability, type CoachDashboard, type Status } from "@/lib/types";
+import { AsyncButton, BottomNav, Empty, ErrorBox, Field, Loading, Sheet, Tabs, run, useLoad } from "../ui";
+import StudentDetail from "./StudentDetail";
+import StudentForm from "./StudentForm";
+
+type Tab = "students" | "appts" | "settings";
+
+export default function CoachApp() {
+  const { data, setData, error, loading, reload } = useLoad(() => api<CoachDashboard>("coach.dashboard"), []);
+  const [tab, setTab] = useState<Tab>("students");
+  const [open, setOpen] = useState<string | null>(null);
+
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [tab, open]);
+  // Uygulamaya geri dönülünce sessizce yenile (öğrenciler bu arada veri girmiş olabilir)
+  useEffect(() => {
+    const f = () => document.visibilityState === "visible" && reload(true);
+    document.addEventListener("visibilitychange", f);
+    return () => document.removeEventListener("visibilitychange", f);
+  }, [reload]);
+
+  const pending = data?.appointments.filter((a) => a.Durum === "Bekliyor").length ?? 0;
+
+  return (
+    <div className="pb-24">
+      {open ? (
+        <StudentDetail id={open} onBack={() => setOpen(null)} onChanged={() => reload(true)} />
+      ) : loading && !data ? (
+        <Loading />
+      ) : !data ? (
+        <div className="p-4">
+          <ErrorBox text={error} retry={() => reload()} />
+        </div>
+      ) : (
+        <div className="p-4">
+          {tab === "students" && <Students data={data} onOpen={setOpen} reload={() => reload(true)} goAppts={() => setTab("appts")} />}
+          {tab === "appts" && <Appointments list={data.appointments} reload={() => reload(true)} onUpdate={(appointments) => setData({ ...data, appointments })} />}
+          {tab === "settings" && <Settings data={data} onAvail={(availability) => setData({ ...data, availability })} />}
+        </div>
+      )}
+      <BottomNav<Tab>
+        value={tab}
+        onChange={(t) => {
+          setOpen(null);
+          setTab(t);
+        }}
+        items={[
+          ["students", "👥", "Öğrenciler"],
+          ["appts", "📅", "Randevular", pending],
+          ["settings", "⚙️", "Ayarlar"],
+        ]}
+      />
+    </div>
+  );
+}
+
+function Students({ data, onOpen, reload, goAppts }: { data: CoachDashboard; onOpen: (id: string) => void; reload: () => void; goAppts: () => void }) {
+  const [q, setQ] = useState("");
+  const [adding, setAdding] = useState(false);
+  const t = today();
+  const list = data.students.filter((s) => s.AdSoyad.toLocaleLowerCase("tr").includes(q.toLocaleLowerCase("tr")) || s.ErisimKodu.includes(q.toUpperCase()));
+  const todays = data.appointments.filter((a) => a.Tarih === t && (a.Durum === "Onayli" || a.Durum === "Bekliyor"));
+  const pending = data.appointments.filter((a) => a.Durum === "Bekliyor").length;
+  const active = data.students.filter((s) => s.durum.mealCount > 0 || s.durum.doneCount > 0).length;
+
+  return (
+    <>
+      <div className="mb-4 flex items-end justify-between">
+        <div>
+          <div className="text-xs text-neutral-400">{longToday()}</div>
+          <h1 className="text-2xl font-extrabold">Merhaba Hocam 👋</h1>
+        </div>
+        <button className="pri" onClick={() => setAdding(true)}>
+          + Öğrenci
+        </button>
+      </div>
+
+      {data.pinIsDefault && <div className="card border-amber-400/40 bg-amber-400/5 text-xs text-amber-300">⚠️ Varsayılan PIN (1234) kullanılıyor. Ayarlar sekmesinden değiştir.</div>}
+
+      <div className="mb-3 grid grid-cols-3 gap-2 text-center">
+        <div className="card mb-0 p-3">
+          <div className="text-2xl font-black">{data.students.length}</div>
+          <div className="text-[11px] text-neutral-400">öğrenci</div>
+        </div>
+        <div className="card mb-0 p-3">
+          <div className="text-2xl font-black text-g">{active}</div>
+          <div className="text-[11px] text-neutral-400">bugün aktif</div>
+        </div>
+        <button className="card mb-0 p-3" onClick={goAppts}>
+          <div className={`text-2xl font-black ${pending ? "text-o" : ""}`}>{pending}</div>
+          <div className="text-[11px] text-neutral-400">bekleyen talep</div>
+        </button>
+      </div>
+
+      {todays.length > 0 && (
+        <div className="card">
+          <b className="mb-2 block text-sm">📅 Bugünkü dersler</b>
+          {todays.map((a) => (
+            <div key={a.RandevuID} className="flex justify-between py-1 text-sm">
+              <span>
+                <b className="font-mono">{a.Saat}</b> {a.AdSoyad}
+              </span>
+              <span className={`rounded-full px-2 py-0.5 text-xs ${STATUS_CLS[a.Durum]}`}>{STATUS_LABEL[a.Durum]}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {data.students.length > 4 && <input className="inp mb-3" placeholder="🔍 İsim veya kod ara" value={q} onChange={(e) => setQ(e.target.value)} />}
+      {data.students.length === 0 && <Empty icon="👥" text="Henüz öğrenci yok. Sağ üstten ilk öğrencini ekle." />}
+
+      {list.map((s) => {
+        const d = s.durum;
+        const restDay = d.planCount === 0;
+        const allDone = !restDay && d.doneCount >= d.planCount;
+        return (
+          <button key={s.ID} className="card block w-full text-left transition active:scale-[.99]" onClick={() => onOpen(s.ID)}>
+            <div className="mb-2 flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <b className="block truncate">{s.AdSoyad}</b>
+                <div className="text-xs text-neutral-400">
+                  {s.Hedef} · <span className="font-mono">{s.ErisimKodu}</span> · son aktivite {ago(d.lastActivity)}
+                </div>
+              </div>
+              <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-bold ${s.KalanDers <= 2 ? "bg-o/20 text-o" : "bg-neutral-800 text-neutral-300"}`}>
+                {s.KalanDers}/{s.ToplamDers} ders
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-2 text-xs">
+              <span className={`rounded-lg px-2 py-1.5 text-center ${d.mealCount ? "bg-g/10 text-g" : "bg-neutral-800/60 text-neutral-500"}`}>🍽 {d.mealCount ? `${d.kcal} kcal` : "öğün yok"}</span>
+              <span className={`rounded-lg px-2 py-1.5 text-center ${allDone ? "bg-g/10 text-g" : d.doneCount ? "bg-amber-400/10 text-amber-300" : "bg-neutral-800/60 text-neutral-500"}`}>
+                🏋️ {restDay ? "dinlenme" : `${d.doneCount}/${d.planCount}${allDone ? " ✓" : ""}`}
+              </span>
+              <span className={`rounded-lg px-2 py-1.5 text-center ${d.water ? "bg-sky-400/10 text-sky-300" : "bg-neutral-800/60 text-neutral-500"}`}>💧 {d.water.toFixed(2)} L</span>
+            </div>
+          </button>
+        );
+      })}
+
+      {adding && (
+        <Sheet title="Yeni öğrenci" onClose={() => setAdding(false)}>
+          <StudentForm
+            onSaved={() => {
+              setAdding(false);
+              reload();
+            }}
+          />
+        </Sheet>
+      )}
+    </>
+  );
+}
+
+function Appointments({ list, reload, onUpdate }: { list: Appointment[]; reload: () => void; onUpdate: (l: Appointment[]) => void }) {
+  const t = today(), now = nowHm();
+  const isPast = (a: Appointment) => a.Tarih < t || (a.Tarih === t && a.Saat < now);
+  const groups = {
+    pending: list.filter((a) => a.Durum === "Bekliyor"),
+    upcoming: list.filter((a) => a.Durum === "Onayli" && !isPast(a)),
+    todo: list.filter((a) => a.Durum === "Onayli" && isPast(a)),
+    history: list.filter((a) => a.Durum === "Tamamlandi" || a.Durum === "Iptal").reverse(),
+  };
+  const [seg, setSeg] = useState<keyof typeof groups>(groups.pending.length ? "pending" : groups.todo.length ? "todo" : "upcoming");
+
+  async function set(a: Appointment, status: Status, msg: string) {
+    if (status === "Iptal" && !confirm(`${a.AdSoyad} – ${prettyDay(a.Tarih)} ${a.Saat} randevusu iptal edilsin mi?`)) return;
+    const r = await run(() => api<{ KalanDers: number }>("coach.setAppointment", { id: a.RandevuID, status }), msg);
+    if (r) {
+      onUpdate(list.map((x) => (x.RandevuID === a.RandevuID ? { ...x, Durum: status } : x)));
+      reload();
+    }
+  }
+
+  const shown = groups[seg];
+  return (
+    <>
+      <h1 className="mb-3 text-2xl font-extrabold">Randevular</h1>
+      <Tabs<keyof typeof groups>
+        value={seg}
+        onChange={setSeg}
+        items={[
+          ["pending", `Talepler${groups.pending.length ? ` (${groups.pending.length})` : ""}`],
+          ["todo", `İşaretle${groups.todo.length ? ` (${groups.todo.length})` : ""}`],
+          ["upcoming", "Yaklaşan"],
+          ["history", "Geçmiş"],
+        ]}
+      />
+      {seg === "todo" && shown.length > 0 && <p className="mb-2 text-xs text-neutral-400">Saati geçmiş onaylı dersler. Yapıldıysa “Tamamlandı” işaretle; paketten 1 ders otomatik düşer.</p>}
+      {shown.length === 0 && <Empty icon="📭" text={{ pending: "Bekleyen talep yok.", todo: "İşaretlenecek ders yok.", upcoming: "Yaklaşan onaylı ders yok.", history: "Geçmiş kayıt yok." }[seg]} />}
+      {shown.map((a) => (
+        <div key={a.RandevuID} className="card p-3">
+          <div className="mb-2 flex items-start justify-between">
+            <div>
+              <b>{a.AdSoyad}</b>
+              <div className="text-sm text-neutral-300">
+                {prettyDay(a.Tarih)} · <b className="font-mono">{a.Saat}</b>
+              </div>
+              {a.Not && <div className="mt-1 text-xs italic text-neutral-500">“{a.Not}”</div>}
+            </div>
+            <span className={`rounded-full px-2 py-0.5 text-xs ${STATUS_CLS[a.Durum]}`}>{STATUS_LABEL[a.Durum]}</span>
+          </div>
+          <div className="flex gap-2">
+            {a.Durum === "Bekliyor" && (
+              <>
+                <AsyncButton className="pri flex-1 text-sm" onClick={() => set(a, "Onayli", "Onaylandı")}>
+                  ✓ Onayla
+                </AsyncButton>
+                <AsyncButton className="btn flex-1 text-sm text-red-400" onClick={() => set(a, "Iptal", "Reddedildi")}>
+                  Reddet
+                </AsyncButton>
+              </>
+            )}
+            {a.Durum === "Onayli" && (
+              <>
+                <AsyncButton className="pri flex-1 text-sm" onClick={() => set(a, "Tamamlandi", "Ders tamamlandı, paketten düşüldü")}>
+                  ✓ Tamamlandı
+                </AsyncButton>
+                <AsyncButton className="btn text-sm text-red-400" onClick={() => set(a, "Iptal", "İptal edildi")}>
+                  İptal
+                </AsyncButton>
+              </>
+            )}
+            {a.Durum === "Tamamlandi" && (
+              <AsyncButton className="btn text-xs" onClick={() => set(a, "Onayli", "Geri alındı, ders iade edildi")}>
+                ↺ Geri al
+              </AsyncButton>
+            )}
+          </div>
+        </div>
+      ))}
+    </>
+  );
+}
+
+type Slot = Availability & { key: number };
+let sk = 0;
+
+function Settings({ data, onAvail }: { data: CoachDashboard; onAvail: (a: Availability[]) => void }) {
+  const [slots, setSlots] = useState<Slot[]>(() => data.availability.map((a) => ({ ...a, key: ++sk })));
+  const [pin, setPin] = useState({ oldPin: "", newPin: "" });
+  const conn = getConn();
+  const byDay = useMemo(() => WEEK.map((g) => [g, slots.filter((s) => s.Gun === g)] as const), [slots]);
+  const patch = (key: number, p: Partial<Slot>) => setSlots(slots.map((s) => (s.key === key ? { ...s, ...p } : s)));
+
+  return (
+    <>
+      <h1 className="mb-3 text-2xl font-extrabold">Ayarlar</h1>
+      <div className="card">
+        <b className="block">🗓 Haftalık müsaitlik</b>
+        <p className="mb-3 text-xs text-neutral-400">Öğrenciler bu saat aralıklarındaki boş slotlardan randevu talep eder.</p>
+        {byDay.map(([g, list]) => (
+          <div key={g} className="border-t border-neutral-800 py-2">
+            <div className="flex items-center justify-between">
+              <b className={`text-sm ${list.length ? "" : "text-neutral-500"}`}>{g}</b>
+              <button className="text-xs text-g" onClick={() => setSlots([...slots, { key: ++sk, Gun: g, Baslangic: "09:00", Bitis: "12:00", SlotDakika: 60 }])}>
+                + aralık
+              </button>
+            </div>
+            {list.map((s) => (
+              <div key={s.key} className="mt-2 flex items-center gap-1.5">
+                <input type="time" className="inp min-w-0 flex-1 p-2 text-sm" value={s.Baslangic} onChange={(e) => patch(s.key, { Baslangic: e.target.value })} />
+                <span className="text-neutral-500">–</span>
+                <input type="time" className="inp min-w-0 flex-1 p-2 text-sm" value={s.Bitis} onChange={(e) => patch(s.key, { Bitis: e.target.value })} />
+                <select className="inp w-auto shrink-0 p-1.5 text-sm" value={s.SlotDakika} onChange={(e) => patch(s.key, { SlotDakika: Number(e.target.value) })}>
+                  {[30, 45, 60, 90].map((m) => (
+                    <option key={m} value={m}>
+                      {m} dk
+                    </option>
+                  ))}
+                </select>
+                <button className="btn shrink-0 px-2.5 text-red-400" onClick={() => setSlots(slots.filter((x) => x.key !== s.key))} aria-label="Sil">
+                  ✕
+                </button>
+              </div>
+            ))}
+          </div>
+        ))}
+        <div className="mb-3 mt-1 flex flex-wrap gap-1.5 border-t border-neutral-800 pt-3">
+          <span className="text-xs text-neutral-500">Hızlı:</span>
+          <button
+            className="chip text-xs"
+            onClick={() => setSlots(WEEK.slice(0, 5).flatMap((g) => [{ key: ++sk, Gun: g, Baslangic: "09:00", Bitis: "12:00", SlotDakika: 60 }, { key: ++sk, Gun: g, Baslangic: "17:00", Bitis: "21:00", SlotDakika: 60 }]))}
+          >
+            Hafta içi 09-12 & 17-21
+          </button>
+          <button className="chip text-xs" onClick={() => setSlots([])}>
+            Temizle
+          </button>
+        </div>
+        <AsyncButton
+          className="pri w-full"
+          onClick={async () => {
+            const r = await run(() => api<Availability[]>("coach.saveAvailability", { slots: slots.map(({ key, ...s }) => s) }), "Müsaitlik kaydedildi");
+            if (r) onAvail(r);
+          }}
+        >
+          Müsaitliği kaydet
+        </AsyncButton>
+        <p className="mt-2 text-center text-[11px] text-neutral-500">
+          Özet: {byDay.filter(([, l]) => l.length).map(([g, l]) => `${SHORT[g]} ${l.map((s) => `${s.Baslangic}-${s.Bitis}`).join(", ")}`).join(" · ") || "müsaitlik yok"}
+        </p>
+      </div>
+
+      <div className="card">
+        <b className="mb-3 block">🔐 Yönetici PIN değiştir</b>
+        <div className="grid grid-cols-2 gap-2">
+          <Field label="Mevcut PIN">
+            <input className="inp" type="password" inputMode="numeric" value={pin.oldPin} onChange={(e) => setPin({ ...pin, oldPin: e.target.value })} />
+          </Field>
+          <Field label="Yeni PIN (4-8 rakam)">
+            <input className="inp" type="password" inputMode="numeric" value={pin.newPin} onChange={(e) => setPin({ ...pin, newPin: e.target.value })} />
+          </Field>
+        </div>
+        <AsyncButton
+          className="btn w-full"
+          onClick={async () => {
+            if (await run(() => api("coach.changePin", pin), "PIN değiştirildi")) setPin({ oldPin: "", newPin: "" });
+          }}
+        >
+          PIN'i değiştir
+        </AsyncButton>
+      </div>
+
+      <div className="card text-sm">
+        <b className="mb-2 block">🔌 Bağlantı</b>
+        <div className="mb-3 break-all text-xs text-neutral-400">{conn?.mode === "demo" ? "Demo modu (veriler bu tarayıcıda)" : conn?.url}</div>
+        <div className="flex gap-2">
+          <button className="btn flex-1" onClick={() => setSession(null)}>
+            Çıkış yap
+          </button>
+          {conn?.mode === "demo" && (
+            <button
+              className="btn flex-1 text-red-400"
+              onClick={() => {
+                if (confirm("Demo verileri sıfırlansın mı?")) {
+                  resetDemo();
+                  setSession(null);
+                }
+              }}
+            >
+              Demoyu sıfırla
+            </button>
+          )}
+          {conn?.mode !== "demo" && (
+            <button className="btn flex-1 text-xs" onClick={() => confirm("Sunucu adresi silinip kurulum ekranına dönülsün mü?") && setConn(null)}>
+              Sunucuyu değiştir
+            </button>
+          )}
+        </div>
+      </div>
+    </>
+  );
+}

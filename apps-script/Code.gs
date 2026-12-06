@@ -1,0 +1,729 @@
+/**
+ * PT-Flow — Google Apps Script backend (Code.gs)
+ * ------------------------------------------------------------
+ * Tüm veri, bu betiğin bağlı olduğu Google E-Tablosunda tutulur.
+ * Ön yüz bu Web App'e  POST (Content-Type: text/plain) ile JSON gönderir:
+ *   { action: "coach.dashboard", token: "...", code: "KAYA42", today: "2026-12-06", now: "14:30", data: {...} }
+ * Yanıt her zaman: { ok: true, data: ... }  veya  { ok: false, error: "mesaj" }
+ *
+ * Kurulum: E-Tablo > Uzantılar > Apps Script > bu dosyayı yapıştır > Dağıt > Yeni dağıtım > Web uygulaması
+ *   (Çalıştıran: Ben, Erişim: Herkes). Sekmeler ilk istekte otomatik oluşturulur.
+ */
+
+const CONFIG = {
+  DEFAULT_ADMIN_PIN: '1234', // İlk girişten sonra uygulamadaki Ayarlar > PIN değiştir ile değiştirin
+  TOKEN_DAYS: 30,            // Antrenör oturumunun geçerlilik süresi
+  BOOKING_DAYS: 14,          // Öğrencinin kaç gün ilerisi için randevu alabileceği
+  MAX_PIN_FAILS: 5,          // Bu kadar hatalı PIN denemesinden sonra 5 dk kilit
+};
+
+const SCHEMA_VERSION = '1';
+
+/** Sekmeler ve sütunlar. Var olan bir sekmede eksik sütunlar sağa eklenir, mevcut veri korunur. */
+const SCHEMA = {
+  Ogrenciler: ['ID', 'AdSoyad', 'ErisimKodu', 'Hedef', 'BaslangicKilo', 'GuncelKilo', 'KalanDers', 'HedefKalori', 'HedefProtein',
+    'HedefKarbonhidrat', 'HedefYag', 'Yas', 'Boy', 'ToplamDers', 'OgunPlani', 'KayitTarihi'],
+  AntrenmanProgramlari: ['OgrenciID', 'Gun', 'HareketAdi', 'SetTekrar', 'Not', 'ID', 'Sira', 'Set', 'Tekrar', 'Dinlenme'],
+  OgunKayitlari: ['Tarih', 'OgrenciID', 'OgunTipi', 'Aciklama', 'Kalori', 'Protein', 'SuLitre', 'KayitID', 'Zaman'],
+  Randevular: ['RandevuID', 'OgrenciID', 'Tarih', 'Saat', 'Durum', 'Not', 'DersDusuldu', 'OlusturmaZamani'],
+  GelisimLog: ['Tarih', 'OgrenciID', 'Kilo', 'BelOlcusu', 'EnerjiPuani', 'Not', 'ID', 'UykuPuani', 'GogusOlcusu', 'KolOlcusu', 'KalcaOlcusu'],
+  AntrenmanKayitlari: ['Tarih', 'OgrenciID', 'HareketID', 'HareketAdi', 'Tamamlandi', 'Agirlik', 'Zaman'],
+  Musaitlik: ['Gun', 'Baslangic', 'Bitis', 'SlotDakika'],
+};
+
+const NUMERIC = ['BaslangicKilo', 'GuncelKilo', 'KalanDers', 'HedefKalori', 'HedefProtein', 'HedefKarbonhidrat', 'HedefYag', 'Yas', 'Boy',
+  'ToplamDers', 'Sira', 'Set', 'Dinlenme', 'Kalori', 'Protein', 'SuLitre', 'DersDusuldu', 'Kilo', 'BelOlcusu', 'EnerjiPuani', 'UykuPuani',
+  'GogusOlcusu', 'KolOlcusu', 'KalcaOlcusu', 'Tamamlandi', 'SlotDakika'];
+const DATE_COLS = ['Tarih', 'KayitTarihi'];
+const TIME_COLS = ['Saat', 'Baslangic', 'Bitis'];
+
+const DAYS = ['Pazar', 'Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi'];
+const GOALS = ['Kilo Verme', 'Kas Kazanımı', 'Kondisyon'];
+const MEALS = ['Kahvaltı', 'Öğle', 'Akşam', 'Ara Öğün'];
+const STATUSES = ['Bekliyor', 'Onayli', 'Tamamlandi', 'Iptal'];
+
+/* ============================================================
+ * Giriş noktaları
+ * ============================================================ */
+
+function doGet(e) {
+  const p = (e && e.parameter) || {};
+  if (p.payload) {
+    try { return handle_(JSON.parse(p.payload)); } catch (err) { return json_({ ok: false, error: 'Geçersiz payload' }); }
+  }
+  return json_({ ok: true, data: { app: 'PT-Flow', status: 'çalışıyor', time: new Date().toISOString() } });
+}
+
+function doPost(e) {
+  let req;
+  try {
+    req = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+  } catch (err) {
+    return json_({ ok: false, error: 'Geçersiz istek gövdesi' });
+  }
+  return handle_(req);
+}
+
+/** Apps Script düzenleyicisinden elle çalıştırılabilir: sekmeleri oluşturur. */
+function setup() {
+  ensureSetup_(true);
+  return 'Kurulum tamam. Antrenör PIN: ' + adminPin_();
+}
+
+/** PIN'i unutursanız düzenleyiciden çalıştırın: PIN varsayılana döner. */
+function resetAdminPin() {
+  props_().deleteProperty('ADMIN_PIN');
+  props_().deleteProperty('PIN_FAILS');
+  props_().deleteProperty('PIN_LOCK_UNTIL');
+  return 'PIN sıfırlandı: ' + CONFIG.DEFAULT_ADMIN_PIN;
+}
+
+/* ============================================================
+ * İstek yönlendirme
+ * ============================================================ */
+
+let MEMO_ = {};
+let REQ_ = {};
+
+function AppError(msg) { this.userMessage = msg; this.message = msg; }
+function fail_(msg) { throw new AppError(msg); }
+
+const ACTIONS = {
+  'ping': () => ({ app: 'PT-Flow', time: new Date().toISOString() }),
+  'login': login_,
+  'coach.dashboard': coachDashboard_,
+  'coach.saveStudent': coachSaveStudent_,
+  'coach.deleteStudent': coachDeleteStudent_,
+  'coach.studentDetail': coachStudentDetail_,
+  'coach.saveProgram': coachSaveProgram_,
+  'coach.saveNutrition': coachSaveNutrition_,
+  'coach.saveAvailability': coachSaveAvailability_,
+  'coach.setAppointment': coachSetAppointment_,
+  'coach.createAppointment': coachCreateAppointment_,
+  'coach.changePin': coachChangePin_,
+  'student.dashboard': studentDashboard_,
+  'student.addMeal': studentAddMeal_,
+  'student.deleteMeal': studentDeleteMeal_,
+  'student.water': studentWater_,
+  'student.logExercise': studentLogExercise_,
+  'student.requestAppointment': studentRequestAppointment_,
+  'student.cancelAppointment': studentCancelAppointment_,
+  'student.checkin': studentCheckin_,
+};
+const READ_ONLY = { 'ping': 1, 'coach.dashboard': 1, 'coach.studentDetail': 1, 'student.dashboard': 1 };
+
+function handle_(req) {
+  MEMO_ = {};
+  REQ_ = req || {};
+  try {
+    const action = String(REQ_.action || '');
+    const fn = ACTIONS[action];
+    if (!fn) fail_('Bilinmeyen işlem: ' + action);
+    ensureSetup_(false);
+    const run = () => {
+      let ctx = {};
+      if (action.indexOf('coach.') === 0) ctx = requireCoach_(REQ_.token);
+      if (action.indexOf('student.') === 0) ctx = requireStudent_(REQ_.code);
+      return fn(REQ_.data || {}, ctx);
+    };
+    const data = READ_ONLY[action] ? run() : withLock_(run);
+    return json_({ ok: true, data: data === undefined ? null : data });
+  } catch (err) {
+    const msg = err && err.userMessage ? err.userMessage : 'Sunucu hatası: ' + (err && err.message ? err.message : String(err));
+    return json_({ ok: false, error: msg });
+  }
+}
+
+function json_(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function withLock_(fn) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try { return fn(); } finally { lock.releaseLock(); }
+}
+
+function props_() { return PropertiesService.getScriptProperties(); }
+
+/** İstemcinin yerel tarihi/saati (sunucu saat dilimi farkından etkilenmemek için) */
+function today_() {
+  const t = String(REQ_.today || '');
+  return /^\d{4}-\d{2}-\d{2}$/.test(t) ? t : new Date().toISOString().slice(0, 10);
+}
+function now_() {
+  const t = String(REQ_.now || '');
+  return /^\d{2}:\d{2}$/.test(t) ? t : new Date().toISOString().slice(11, 16);
+}
+
+/* ============================================================
+ * E-Tablo erişim katmanı
+ * ============================================================ */
+
+function ss_() { return SpreadsheetApp.getActiveSpreadsheet(); }
+
+function ensureSetup_(force) {
+  const p = props_();
+  if (!force && p.getProperty('SCHEMA_V') === SCHEMA_VERSION) return;
+  const ss = ss_();
+  Object.keys(SCHEMA).forEach((name) => {
+    let sh = ss.getSheetByName(name);
+    const cols = SCHEMA[name];
+    if (!sh) {
+      sh = ss.insertSheet(name);
+      sh.getRange(1, 1, 1, cols.length).setValues([cols]);
+    } else {
+      const lastCol = Math.max(sh.getLastColumn(), 1);
+      const existing = sh.getRange(1, 1, 1, lastCol).getValues()[0].map(String).filter((h) => h !== '');
+      const missing = cols.filter((c) => existing.indexOf(c) === -1);
+      if (existing.length === 0) sh.getRange(1, 1, 1, cols.length).setValues([cols]);
+      else if (missing.length) sh.getRange(1, existing.length + 1, 1, missing.length).setValues([missing]);
+    }
+    sh.setFrozenRows(1);
+    // Sayı olmayan tüm sütunlar düz metin: Sheets tarih/saat/kod ("8-10", "09:00", "KAYA42") değerlerini
+    // otomatik dönüştürmez ve "=" ile başlayan girişler formül olarak çalışmaz.
+    const headers = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String);
+    headers.forEach((h, i) => {
+      if (h && NUMERIC.indexOf(h) === -1) sh.getRange(1, i + 1, sh.getMaxRows(), 1).setNumberFormat('@');
+    });
+  });
+  if (!p.getProperty('ADMIN_PIN')) p.setProperty('ADMIN_PIN', CONFIG.DEFAULT_ADMIN_PIN);
+  p.setProperty('SCHEMA_V', SCHEMA_VERSION);
+}
+
+function pad2_(n) { return (n < 10 ? '0' : '') + n; }
+
+function norm_(h, v) {
+  if (v instanceof Date) {
+    if (TIME_COLS.indexOf(h) > -1 || v.getFullYear() < 1901) return pad2_(v.getHours()) + ':' + pad2_(v.getMinutes());
+    return v.getFullYear() + '-' + pad2_(v.getMonth() + 1) + '-' + pad2_(v.getDate());
+  }
+  if (NUMERIC.indexOf(h) > -1) {
+    if (v === '' || v === null || v === undefined) return 0;
+    const n = Number(String(v).replace(',', '.'));
+    return isFinite(n) ? n : 0;
+  }
+  if (TIME_COLS.indexOf(h) > -1 && /^\d:\d{2}$/.test(String(v))) return '0' + v;
+  return v === null || v === undefined ? '' : String(v);
+}
+
+/** Bir sekmeyi nesne dizisi olarak okur (istek boyunca önbelleğe alınır). */
+function table_(name) {
+  if (MEMO_[name]) return MEMO_[name];
+  const sh = ss_().getSheetByName(name);
+  const values = sh.getDataRange().getValues();
+  const headers = (values[0] || []).map(String);
+  const rows = [];
+  for (let i = 1; i < values.length; i++) {
+    const r = values[i];
+    if (r.every((v) => v === '' || v === null)) continue;
+    const o = { _row: i + 1 };
+    headers.forEach((h, j) => { if (h) o[h] = norm_(h, r[j]); });
+    rows.push(o);
+  }
+  MEMO_[name] = { sh: sh, headers: headers, rows: rows };
+  return MEMO_[name];
+}
+
+function rowOf_(t, obj) { return t.headers.map((h) => (obj[h] === undefined || obj[h] === null ? '' : obj[h])); }
+
+function insert_(name, objs) {
+  if (!objs.length) return;
+  const t = table_(name);
+  const start = t.sh.getLastRow() + 1;
+  t.sh.getRange(start, 1, objs.length, t.headers.length).setValues(objs.map((o) => rowOf_(t, o)));
+  MEMO_[name] = null;
+}
+
+function update_(name, obj) {
+  const t = table_(name);
+  t.sh.getRange(obj._row, 1, 1, t.headers.length).setValues([rowOf_(t, obj)]);
+}
+
+function delete_(name, objs) {
+  const t = table_(name);
+  objs.map((o) => o._row).sort((a, b) => b - a).forEach((r) => t.sh.deleteRow(r));
+  MEMO_[name] = null;
+}
+
+function clean_(o) {
+  const c = {};
+  Object.keys(o).forEach((k) => { if (k !== '_row') c[k] = o[k]; });
+  return c;
+}
+
+function id_(prefix) { return (prefix || '') + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
+function stamp_() { return new Date().toISOString(); }
+
+/* ============================================================
+ * Tarih yardımcıları (YYYY-AA-GG, saat dilimi bağımsız)
+ * ============================================================ */
+
+function parseYmd_(s) { const p = String(s).split('-').map(Number); return Date.UTC(p[0], p[1] - 1, p[2]); }
+function fmtYmd_(ms) { const d = new Date(ms); return d.getUTCFullYear() + '-' + pad2_(d.getUTCMonth() + 1) + '-' + pad2_(d.getUTCDate()); }
+function addDays_(s, n) { return fmtYmd_(parseYmd_(s) + n * 86400000); }
+function dayName_(s) { return DAYS[new Date(parseYmd_(s)).getUTCDay()]; }
+function weekStart_(s) { const wd = (new Date(parseYmd_(s)).getUTCDay() + 6) % 7; return addDays_(s, -wd); }
+function toMin_(hhmm) { const p = String(hhmm).split(':').map(Number); return p[0] * 60 + (p[1] || 0); }
+function fromMin_(m) { return pad2_(Math.floor(m / 60)) + ':' + pad2_(m % 60); }
+function isYmd_(s) { return /^\d{4}-\d{2}-\d{2}$/.test(String(s)); }
+function isHm_(s) { return /^\d{2}:\d{2}$/.test(String(s)); }
+
+/* ============================================================
+ * Kimlik doğrulama
+ * ============================================================ */
+
+function adminPin_() { return props_().getProperty('ADMIN_PIN') || CONFIG.DEFAULT_ADMIN_PIN; }
+
+function login_(d) {
+  if (d.role === 'coach') {
+    const p = props_();
+    const lockUntil = Number(p.getProperty('PIN_LOCK_UNTIL') || 0);
+    if (Date.now() < lockUntil) fail_('Çok fazla hatalı deneme. Lütfen birkaç dakika sonra tekrar deneyin.');
+    if (String(d.pin || '') !== adminPin_()) {
+      const fails = Number(p.getProperty('PIN_FAILS') || 0) + 1;
+      p.setProperty('PIN_FAILS', String(fails));
+      if (fails >= CONFIG.MAX_PIN_FAILS) {
+        p.setProperty('PIN_LOCK_UNTIL', String(Date.now() + 5 * 60000));
+        p.setProperty('PIN_FAILS', '0');
+      }
+      fail_('PIN hatalı.');
+    }
+    p.setProperty('PIN_FAILS', '0');
+    const token = id_('t') + id_('');
+    p.setProperty('TOK_' + token, String(Date.now() + CONFIG.TOKEN_DAYS * 86400000));
+    cleanupTokens_();
+    return { role: 'coach', token: token, name: 'Antrenör' };
+  }
+  const st = studentByCode_(d.code);
+  if (!st) fail_('Erişim kodu bulunamadı. Kodunu antrenörüne sor.');
+  return { role: 'student', code: st.ErisimKodu, name: st.AdSoyad, id: st.ID };
+}
+
+function cleanupTokens_() {
+  const p = props_();
+  const all = p.getProperties();
+  Object.keys(all).forEach((k) => { if (k.indexOf('TOK_') === 0 && Number(all[k]) < Date.now()) p.deleteProperty(k); });
+}
+
+function requireCoach_(token) {
+  const exp = token ? Number(props_().getProperty('TOK_' + token) || 0) : 0;
+  if (exp < Date.now()) fail_('AUTH: Oturum süresi doldu, tekrar giriş yapın.');
+  return { coach: true };
+}
+
+function studentByCode_(code) {
+  const c = String(code || '').trim().toUpperCase();
+  if (!c) return null;
+  return table_('Ogrenciler').rows.find((r) => String(r.ErisimKodu).toUpperCase() === c) || null;
+}
+
+function requireStudent_(code) {
+  const st = studentByCode_(code);
+  if (!st) fail_('AUTH: Erişim kodu geçersiz. Tekrar giriş yapın.');
+  return { student: st };
+}
+
+function coachChangePin_(d) {
+  if (String(d.oldPin || '') !== adminPin_()) fail_('Mevcut PIN hatalı.');
+  const np = String(d.newPin || '');
+  if (!/^\d{4,8}$/.test(np)) fail_('Yeni PIN 4-8 haneli rakamlardan oluşmalı.');
+  props_().setProperty('ADMIN_PIN', np);
+  return true;
+}
+
+/* ============================================================
+ * Ortak hesaplamalar
+ * ============================================================ */
+
+function publicStudent_(s) { return clean_(s); }
+
+function studentStatus_(st, today) {
+  const dayName = dayName_(today);
+  const plan = table_('AntrenmanProgramlari').rows.filter((r) => r.OgrenciID === st.ID && r.Gun === dayName);
+  const logs = table_('AntrenmanKayitlari').rows.filter((r) => r.OgrenciID === st.ID && r.Tarih === today && r.Tamamlandi);
+  const meals = table_('OgunKayitlari').rows.filter((r) => r.OgrenciID === st.ID && r.Tarih === today);
+  const food = meals.filter((m) => m.OgunTipi !== 'Su');
+  let last = '';
+  table_('OgunKayitlari').rows.forEach((r) => { if (r.OgrenciID === st.ID && r.Zaman > last) last = r.Zaman; });
+  table_('AntrenmanKayitlari').rows.forEach((r) => { if (r.OgrenciID === st.ID && r.Zaman > last) last = r.Zaman; });
+  table_('GelisimLog').rows.forEach((r) => { if (r.OgrenciID === st.ID && r.Tarih > last) last = r.Tarih; });
+  return {
+    planCount: plan.length,
+    doneCount: logs.filter((l) => plan.some((p) => p.ID === l.HareketID)).length,
+    mealCount: food.length,
+    kcal: food.reduce((s, m) => s + m.Kalori, 0),
+    protein: food.reduce((s, m) => s + m.Protein, 0),
+    water: Math.max(0, meals.reduce((s, m) => s + m.SuLitre, 0)),
+    lastActivity: last,
+  };
+}
+
+function appointmentsView_(rows) {
+  const st = {};
+  table_('Ogrenciler').rows.forEach((s) => { st[s.ID] = s; });
+  return rows
+    .map((r) => { const o = clean_(r); o.AdSoyad = st[r.OgrenciID] ? st[r.OgrenciID].AdSoyad : '(silinmiş öğrenci)'; return o; })
+    .sort((a, b) => (a.Tarih + a.Saat).localeCompare(b.Tarih + b.Saat));
+}
+
+function availability_() {
+  return table_('Musaitlik').rows
+    .filter((r) => DAYS.indexOf(r.Gun) > -1 && isHm_(r.Baslangic) && isHm_(r.Bitis))
+    .map((r) => ({ Gun: r.Gun, Baslangic: r.Baslangic, Bitis: r.Bitis, SlotDakika: r.SlotDakika || 60 }));
+}
+
+/** Önümüzdeki günlerin boş randevu saatleri: { "2026-12-07": ["09:00","10:00"], ... } */
+function freeSlots_() {
+  const today = today_(), now = now_();
+  const taken = {};
+  table_('Randevular').rows.forEach((r) => { if (r.Durum === 'Bekliyor' || r.Durum === 'Onayli') taken[r.Tarih + ' ' + r.Saat] = 1; });
+  const avail = availability_();
+  const out = {};
+  for (let i = 0; i < CONFIG.BOOKING_DAYS; i++) {
+    const date = addDays_(today, i), gun = dayName_(date);
+    const list = [];
+    avail.filter((a) => a.Gun === gun).forEach((a) => {
+      const step = Math.max(15, a.SlotDakika);
+      for (let m = toMin_(a.Baslangic); m + step <= toMin_(a.Bitis); m += step) {
+        const t = fromMin_(m);
+        if (i === 0 && t <= now) continue;
+        if (taken[date + ' ' + t] || list.indexOf(t) > -1) continue;
+        list.push(t);
+      }
+    });
+    if (list.length) out[date] = list.sort();
+  }
+  return out;
+}
+
+function isFreeSlot_(date, time) {
+  const s = freeSlots_();
+  return !!(s[date] && s[date].indexOf(time) > -1);
+}
+
+/* ============================================================
+ * Antrenör işlemleri
+ * ============================================================ */
+
+function coachDashboard_() {
+  const today = today_();
+  const students = table_('Ogrenciler').rows
+    .map((s) => { const o = publicStudent_(s); o.durum = studentStatus_(s, today); return o; })
+    .sort((a, b) => String(a.AdSoyad).localeCompare(String(b.AdSoyad), 'tr'));
+  const from = addDays_(today, -14);
+  const appts = table_('Randevular').rows.filter((r) => r.Tarih >= from || r.Durum === 'Bekliyor');
+  return { students: students, appointments: appointmentsView_(appts), availability: availability_(), pinIsDefault: adminPin_() === CONFIG.DEFAULT_ADMIN_PIN };
+}
+
+function asciiUpper_(s) {
+  const map = { 'ç': 'C', 'Ç': 'C', 'ğ': 'G', 'Ğ': 'G', 'ı': 'I', 'İ': 'I', 'ö': 'O', 'Ö': 'O', 'ş': 'S', 'Ş': 'S', 'ü': 'U', 'Ü': 'U' };
+  return String(s).replace(/[çÇğĞıİöÖşŞüÜ]/g, (c) => map[c]).toUpperCase().replace(/[^A-Z]/g, '');
+}
+
+function generateCode_(name) {
+  const used = {};
+  table_('Ogrenciler').rows.forEach((r) => { used[String(r.ErisimKodu).toUpperCase()] = 1; });
+  const parts = String(name).trim().split(/\s+/);
+  let base = asciiUpper_(parts[parts.length - 1] || '') || asciiUpper_(parts[0] || '');
+  base = (base + 'PTFL').slice(0, 4);
+  for (let i = 0; i < 60; i++) {
+    const c = base + pad2_(10 + Math.floor(Math.random() * 90));
+    if (!used[c]) return c;
+  }
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  for (;;) {
+    let c = '';
+    for (let i = 0; i < 6; i++) c += chars[Math.floor(Math.random() * chars.length)];
+    if (!used[c]) return c;
+  }
+}
+
+function num_(v, min, max, def) {
+  if (v === '' || v === null || v === undefined) return def;
+  const n = Number(String(v).replace(',', '.'));
+  if (!isFinite(n)) return def;
+  return Math.min(max, Math.max(min, n));
+}
+
+function coachSaveStudent_(d) {
+  const s = d.student || {};
+  const t = table_('Ogrenciler');
+  const name = String(s.AdSoyad || '').trim();
+  if (!name) fail_('Ad Soyad zorunlu.');
+  if (GOALS.indexOf(s.Hedef) === -1) fail_('Geçerli bir hedef seçin.');
+  let code = String(s.ErisimKodu || '').trim().toUpperCase();
+  if (code && !/^[A-Z0-9]{6}$/.test(code)) fail_('Erişim kodu 6 karakter olmalı (harf/rakam).');
+  const existing = s.ID ? t.rows.find((r) => r.ID === s.ID) : null;
+  if (s.ID && !existing) fail_('Öğrenci bulunamadı.');
+  if (!code) code = existing ? existing.ErisimKodu : generateCode_(name);
+  if (t.rows.some((r) => String(r.ErisimKodu).toUpperCase() === code && (!existing || r.ID !== existing.ID))) fail_('Bu erişim kodu başka bir öğrencide kullanılıyor.');
+
+  const kilo = num_(s.BaslangicKilo, 0, 400, 0);
+  const o = existing || { ID: id_('o'), KayitTarihi: today_(), GuncelKilo: kilo };
+  o.AdSoyad = name;
+  o.ErisimKodu = code;
+  o.Hedef = s.Hedef;
+  o.Yas = num_(s.Yas, 0, 120, 0);
+  o.Boy = num_(s.Boy, 0, 260, 0);
+  o.BaslangicKilo = kilo;
+  if (!o.GuncelKilo) o.GuncelKilo = kilo;
+  o.KalanDers = Math.round(num_(s.KalanDers, 0, 999, o.KalanDers || 0));
+  o.ToplamDers = Math.round(num_(s.ToplamDers, 0, 999, o.ToplamDers || o.KalanDers));
+  if (o.ToplamDers < o.KalanDers) o.ToplamDers = o.KalanDers;
+  if (!existing) {
+    // Hedefe göre varsayılan makrolar (sonradan Beslenme sekmesinden değiştirilebilir)
+    const kcalPerKg = s.Hedef === 'Kilo Verme' ? 26 : s.Hedef === 'Kas Kazanımı' ? 35 : 31;
+    o.HedefKalori = kilo ? Math.round(kilo * kcalPerKg / 10) * 10 : 2000;
+    o.HedefProtein = kilo ? Math.round(kilo * (s.Hedef === 'Kondisyon' ? 1.6 : 2)) : 120;
+    o.HedefYag = Math.round(o.HedefKalori * 0.25 / 9);
+    o.HedefKarbonhidrat = Math.max(0, Math.round((o.HedefKalori - o.HedefProtein * 4 - o.HedefYag * 9) / 4));
+    o.OgunPlani = '';
+    insert_('Ogrenciler', [o]);
+  } else {
+    update_('Ogrenciler', o);
+  }
+  return publicStudent_(o);
+}
+
+function coachDeleteStudent_(d) {
+  const t = table_('Ogrenciler');
+  const st = t.rows.find((r) => r.ID === d.id);
+  if (!st) fail_('Öğrenci bulunamadı.');
+  delete_('AntrenmanProgramlari', table_('AntrenmanProgramlari').rows.filter((r) => r.OgrenciID === st.ID));
+  delete_('Ogrenciler', [st]);
+  return true;
+}
+
+function coachStudentDetail_(d) {
+  const st = table_('Ogrenciler').rows.find((r) => r.ID === d.id);
+  if (!st) fail_('Öğrenci bulunamadı.');
+  const today = today_(), from = addDays_(today, -13);
+  const mine = (name) => table_(name).rows.filter((r) => r.OgrenciID === st.ID);
+  return {
+    student: publicStudent_(st),
+    durum: studentStatus_(st, today),
+    program: mine('AntrenmanProgramlari').map(clean_).sort((a, b) => DAYS.indexOf(a.Gun) - DAYS.indexOf(b.Gun) || a.Sira - b.Sira),
+    progress: mine('GelisimLog').map(clean_).sort((a, b) => a.Tarih.localeCompare(b.Tarih)),
+    meals: mine('OgunKayitlari').filter((r) => r.Tarih >= from).map(clean_),
+    workoutLogs: mine('AntrenmanKayitlari').filter((r) => r.Tarih >= from).map(clean_),
+    appointments: appointmentsView_(mine('Randevular')),
+  };
+}
+
+function coachSaveProgram_(d) {
+  const st = table_('Ogrenciler').rows.find((r) => r.ID === d.studentId);
+  if (!st) fail_('Öğrenci bulunamadı.');
+  const items = (d.items || []).filter((it) => String(it.HareketAdi || '').trim());
+  if (items.length > 150) fail_('Program çok uzun (en fazla 150 hareket).');
+  const counters = {};
+  const old = table_('AntrenmanProgramlari').rows.filter((r) => r.OgrenciID === st.ID);
+  const oldIds = {};
+  old.forEach((r) => { oldIds[r.ID] = 1; });
+  const rows = items.map((it) => {
+    if (DAYS.indexOf(it.Gun) === -1) fail_('Geçersiz gün: ' + it.Gun);
+    counters[it.Gun] = (counters[it.Gun] || 0) + 1;
+    const set = Math.round(num_(it.Set, 0, 50, 3));
+    const tekrar = String(it.Tekrar || '').trim().slice(0, 20) || '10';
+    return {
+      ID: it.ID && oldIds[it.ID] && !(oldIds[it.ID] = 0) ? it.ID : id_('h'), // ID korunursa öğrencinin geçmiş kayıtları eşleşmeye devam eder
+      OgrenciID: st.ID,
+      Gun: it.Gun,
+      Sira: counters[it.Gun],
+      HareketAdi: String(it.HareketAdi).trim().slice(0, 80),
+      Set: set,
+      Tekrar: tekrar,
+      SetTekrar: set + 'x' + tekrar,
+      Dinlenme: Math.round(num_(it.Dinlenme, 0, 900, 60)),
+      Not: String(it.Not || '').trim().slice(0, 300),
+    };
+  });
+  delete_('AntrenmanProgramlari', old);
+  insert_('AntrenmanProgramlari', rows);
+  return rows;
+}
+
+function coachSaveNutrition_(d) {
+  const st = table_('Ogrenciler').rows.find((r) => r.ID === d.studentId);
+  if (!st) fail_('Öğrenci bulunamadı.');
+  st.HedefKalori = Math.round(num_(d.HedefKalori, 0, 10000, st.HedefKalori));
+  st.HedefProtein = Math.round(num_(d.HedefProtein, 0, 1000, st.HedefProtein));
+  st.HedefKarbonhidrat = Math.round(num_(d.HedefKarbonhidrat, 0, 2000, st.HedefKarbonhidrat));
+  st.HedefYag = Math.round(num_(d.HedefYag, 0, 1000, st.HedefYag));
+  st.OgunPlani = String(d.OgunPlani || '').slice(0, 5000);
+  update_('Ogrenciler', st);
+  return publicStudent_(st);
+}
+
+function coachSaveAvailability_(d) {
+  const rows = (d.slots || []).map((s) => {
+    if (DAYS.indexOf(s.Gun) === -1) fail_('Geçersiz gün.');
+    if (!isHm_(s.Baslangic) || !isHm_(s.Bitis)) fail_('Saatler SS:DD biçiminde olmalı.');
+    if (toMin_(s.Bitis) <= toMin_(s.Baslangic)) fail_(s.Gun + ': bitiş saati başlangıçtan sonra olmalı.');
+    return { Gun: s.Gun, Baslangic: s.Baslangic, Bitis: s.Bitis, SlotDakika: Math.round(num_(s.SlotDakika, 15, 240, 60)) };
+  });
+  delete_('Musaitlik', table_('Musaitlik').rows);
+  insert_('Musaitlik', rows);
+  return availability_();
+}
+
+/** Durum değişikliği; "Tamamlandi" olunca paketten 1 ders düşer, geri alınırsa iade edilir. */
+function setStatus_(appt, status) {
+  if (STATUSES.indexOf(status) === -1) fail_('Geçersiz durum.');
+  const st = table_('Ogrenciler').rows.find((r) => r.ID === appt.OgrenciID);
+  if (status === 'Onayli' || status === 'Bekliyor') {
+    const clash = table_('Randevular').rows.some((r) => r.RandevuID !== appt.RandevuID && r.Tarih === appt.Tarih && r.Saat === appt.Saat && (r.Durum === 'Onayli' || r.Durum === 'Bekliyor'));
+    if (clash) fail_('Bu saatte başka bir aktif randevu var.');
+  }
+  if (st) {
+    if (status === 'Tamamlandi' && !appt.DersDusuldu) {
+      if (st.KalanDers <= 0) fail_(st.AdSoyad + ' için kalan ders yok. Önce paketi yenileyin.');
+      st.KalanDers -= 1;
+      appt.DersDusuldu = 1;
+      update_('Ogrenciler', st);
+    } else if (status !== 'Tamamlandi' && appt.DersDusuldu) {
+      st.KalanDers += 1;
+      appt.DersDusuldu = 0;
+      update_('Ogrenciler', st);
+    }
+  }
+  appt.Durum = status;
+  update_('Randevular', appt);
+  return st ? st.KalanDers : null;
+}
+
+function coachSetAppointment_(d) {
+  const appt = table_('Randevular').rows.find((r) => r.RandevuID === d.id);
+  if (!appt) fail_('Randevu bulunamadı.');
+  const kalan = setStatus_(appt, d.status);
+  return { appointment: clean_(appt), KalanDers: kalan };
+}
+
+function coachCreateAppointment_(d) {
+  const st = table_('Ogrenciler').rows.find((r) => r.ID === d.studentId);
+  if (!st) fail_('Öğrenci bulunamadı.');
+  if (!isYmd_(d.Tarih) || !isHm_(d.Saat)) fail_('Tarih ve saat seçin.');
+  const clash = table_('Randevular').rows.some((r) => r.Tarih === d.Tarih && r.Saat === d.Saat && (r.Durum === 'Onayli' || r.Durum === 'Bekliyor'));
+  if (clash) fail_('Bu saatte başka bir aktif randevu var.');
+  const o = { RandevuID: id_('r'), OgrenciID: st.ID, Tarih: d.Tarih, Saat: d.Saat, Durum: 'Onayli', Not: String(d.Not || '').slice(0, 200), DersDusuldu: 0, OlusturmaZamani: stamp_() };
+  insert_('Randevular', [o]);
+  return o;
+}
+
+/* ============================================================
+ * Öğrenci işlemleri
+ * ============================================================ */
+
+function studentDashboard_(d, ctx) {
+  const st = ctx.student, today = today_();
+  const date = isYmd_(d.date) ? d.date : today;
+  const mine = (name) => table_(name).rows.filter((r) => r.OgrenciID === st.ID);
+  const progress = mine('GelisimLog').map(clean_).sort((a, b) => a.Tarih.localeCompare(b.Tarih));
+  const ws = weekStart_(today);
+  return {
+    student: publicStudent_(st),
+    date: date,
+    program: mine('AntrenmanProgramlari').map(clean_).sort((a, b) => DAYS.indexOf(a.Gun) - DAYS.indexOf(b.Gun) || a.Sira - b.Sira),
+    meals: mine('OgunKayitlari').filter((r) => r.Tarih === date).map(clean_),
+    workoutLogs: mine('AntrenmanKayitlari').filter((r) => r.Tarih === date).map(clean_),
+    appointments: mine('Randevular').map(clean_).sort((a, b) => (a.Tarih + a.Saat).localeCompare(b.Tarih + b.Saat)),
+    freeSlots: freeSlots_(),
+    progress: progress,
+    thisWeekCheckin: progress.filter((p) => p.Tarih >= ws && p.Tarih <= addDays_(ws, 6)).pop() || null,
+  };
+}
+
+function studentAddMeal_(d, ctx) {
+  if (MEALS.indexOf(d.OgunTipi) === -1) fail_('Öğün tipi seçin.');
+  const desc = String(d.Aciklama || '').trim();
+  if (!desc) fail_('Ne yediğini yaz.');
+  const o = {
+    KayitID: id_('m'), Tarih: isYmd_(d.Tarih) ? d.Tarih : today_(), OgrenciID: ctx.student.ID, OgunTipi: d.OgunTipi,
+    Aciklama: desc.slice(0, 200), Kalori: Math.round(num_(d.Kalori, 0, 5000, 0)), Protein: Math.round(num_(d.Protein, 0, 500, 0) * 10) / 10,
+    SuLitre: 0, Zaman: stamp_(),
+  };
+  insert_('OgunKayitlari', [o]);
+  return o;
+}
+
+function studentDeleteMeal_(d, ctx) {
+  const r = table_('OgunKayitlari').rows.find((m) => m.KayitID === d.id && m.OgrenciID === ctx.student.ID);
+  if (!r) fail_('Kayıt bulunamadı.');
+  delete_('OgunKayitlari', [r]);
+  return true;
+}
+
+/** Su: +ml ekler; -ml en son eklenen su kaydını geri alır. Günlük toplamı (litre) döner. */
+function studentWater_(d, ctx) {
+  const date = isYmd_(d.Tarih) ? d.Tarih : today_();
+  const ml = Math.round(num_(d.ml, -2000, 2000, 250));
+  const mineToday = () => table_('OgunKayitlari').rows.filter((m) => m.OgrenciID === ctx.student.ID && m.Tarih === date && m.OgunTipi === 'Su');
+  if (ml > 0) {
+    insert_('OgunKayitlari', [{ KayitID: id_('w'), Tarih: date, OgrenciID: ctx.student.ID, OgunTipi: 'Su', Aciklama: ml + ' ml su', Kalori: 0, Protein: 0, SuLitre: ml / 1000, Zaman: stamp_() }]);
+  } else if (ml < 0) {
+    const list = mineToday().sort((a, b) => String(a.Zaman).localeCompare(String(b.Zaman)));
+    if (list.length) delete_('OgunKayitlari', [list[list.length - 1]]);
+  }
+  return Math.round(mineToday().reduce((s, m) => s + m.SuLitre, 0) * 1000) / 1000;
+}
+
+function studentLogExercise_(d, ctx) {
+  const st = ctx.student;
+  const item = table_('AntrenmanProgramlari').rows.find((r) => r.ID === d.HareketID && r.OgrenciID === st.ID);
+  if (!item) fail_('Hareket programda bulunamadı.');
+  const date = isYmd_(d.Tarih) ? d.Tarih : today_();
+  const existing = table_('AntrenmanKayitlari').rows.find((r) => r.OgrenciID === st.ID && r.Tarih === date && r.HareketID === item.ID);
+  const o = existing || { Tarih: date, OgrenciID: st.ID, HareketID: item.ID };
+  o.HareketAdi = item.HareketAdi;
+  o.Tamamlandi = d.Tamamlandi ? 1 : 0;
+  o.Agirlik = String(d.Agirlik || '').slice(0, 80);
+  o.Zaman = stamp_();
+  if (existing) update_('AntrenmanKayitlari', o); else insert_('AntrenmanKayitlari', [o]);
+  return clean_(o);
+}
+
+function studentRequestAppointment_(d, ctx) {
+  const st = ctx.student;
+  if (!isYmd_(d.Tarih) || !isHm_(d.Saat)) fail_('Bir saat seçin.');
+  const active = table_('Randevular').rows.filter((r) => r.OgrenciID === st.ID && (r.Durum === 'Bekliyor' || r.Durum === 'Onayli'));
+  if (st.KalanDers <= active.length) fail_(st.KalanDers <= 0 ? 'Paketinde kalan ders yok. Antrenörünle iletişime geç.' : 'Kalan ders sayın kadar aktif randevun zaten var.');
+  if (!isFreeSlot_(d.Tarih, d.Saat)) fail_('Bu saat artık müsait değil. Başka bir saat seç.');
+  const o = { RandevuID: id_('r'), OgrenciID: st.ID, Tarih: d.Tarih, Saat: d.Saat, Durum: 'Bekliyor', Not: String(d.Not || '').slice(0, 200), DersDusuldu: 0, OlusturmaZamani: stamp_() };
+  insert_('Randevular', [o]);
+  return o;
+}
+
+function studentCancelAppointment_(d, ctx) {
+  const appt = table_('Randevular').rows.find((r) => r.RandevuID === d.id && r.OgrenciID === ctx.student.ID);
+  if (!appt) fail_('Randevu bulunamadı.');
+  if (appt.Durum !== 'Bekliyor' && appt.Durum !== 'Onayli') fail_('Bu randevu iptal edilemez.');
+  if (appt.Tarih < today_() || (appt.Tarih === today_() && appt.Saat <= now_())) fail_('Geçmiş randevu iptal edilemez.');
+  setStatus_(appt, 'Iptal');
+  return clean_(appt);
+}
+
+/** Haftalık check-in: aynı hafta içinde tekrar gönderilirse o haftanın kaydı güncellenir. */
+function studentCheckin_(d, ctx) {
+  const st = ctx.student, today = today_();
+  const kilo = num_(d.Kilo, 0, 400, 0);
+  if (!kilo) fail_('Güncel kilonu gir.');
+  const uyku = Math.round(num_(d.UykuPuani, 1, 5, 3)), enerji = Math.round(num_(d.EnerjiPuani, 1, 5, 3));
+  const ws = weekStart_(today);
+  const existing = table_('GelisimLog').rows.find((r) => r.OgrenciID === st.ID && r.Tarih >= ws && r.Tarih <= addDays_(ws, 6));
+  const o = existing || { ID: id_('g'), OgrenciID: st.ID };
+  o.Tarih = today;
+  o.Kilo = kilo;
+  o.UykuPuani = uyku;
+  o.EnerjiPuani = enerji;
+  o.BelOlcusu = num_(d.BelOlcusu, 0, 300, 0);
+  o.GogusOlcusu = num_(d.GogusOlcusu, 0, 300, 0);
+  o.KolOlcusu = num_(d.KolOlcusu, 0, 150, 0);
+  o.KalcaOlcusu = num_(d.KalcaOlcusu, 0, 300, 0);
+  o.Not = String(d.Not || '').slice(0, 500);
+  if (existing) update_('GelisimLog', o); else insert_('GelisimLog', [o]);
+  // Güncel kilo = en son tarihli check-in
+  const latest = table_('GelisimLog').rows.filter((r) => r.OgrenciID === st.ID).sort((a, b) => a.Tarih.localeCompare(b.Tarih)).pop();
+  st.GuncelKilo = latest ? latest.Kilo : kilo;
+  update_('Ogrenciler', st);
+  return clean_(o);
+}

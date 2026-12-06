@@ -1,5 +1,5 @@
 "use client";
-import { ReactNode, useEffect } from "react";
+import { ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
 export function Ring({ v, max, color, label, size = 84, stroke = 10, children }: { v: number; max: number; color: string; label?: string; size?: number; stroke?: number; children?: ReactNode }) {
   const r = (size - stroke) / 2,
@@ -147,4 +147,180 @@ export function BarChart({ bars, target, color = "#34d27b" }: { bars: { x: strin
       {target ? <line x1={0} x2={W} y1={Y(target)} y2={Y(target)} stroke="#a3a3a3" strokeDasharray="4 4" /> : null}
     </svg>
   );
+}
+
+// ---------------------------------------------------------------------------
+// Bildirim (toast)
+// ---------------------------------------------------------------------------
+type ToastMsg = { id: number; text: string; err?: boolean };
+let toasts: ToastMsg[] = [];
+const toastSubs = new Set<(t: ToastMsg[]) => void>();
+export function toast(text: string, err = false) {
+  const t = { id: Date.now() + Math.random(), text, err };
+  toasts = [...toasts, t];
+  toastSubs.forEach((f) => f(toasts));
+  setTimeout(() => {
+    toasts = toasts.filter((x) => x.id !== t.id);
+    toastSubs.forEach((f) => f(toasts));
+  }, err ? 4500 : 2200);
+}
+export function Toaster() {
+  const [list, setList] = useState<ToastMsg[]>([]);
+  useEffect(() => {
+    toastSubs.add(setList);
+    return () => void toastSubs.delete(setList);
+  }, []);
+  return (
+    <div className="pointer-events-none fixed inset-x-0 top-3 z-50 mx-auto flex max-w-md flex-col items-center gap-2 px-4">
+      {list.map((t) => (
+        <div key={t.id} className={`rounded-xl px-4 py-2.5 text-sm font-medium shadow-lg ${t.err ? "bg-red-500 text-white" : "bg-g text-black"}`}>
+          {t.text}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Bir işlemi çalıştırır; hata olursa bildirim gösterir. Başarılıysa sonucu döner. */
+export async function run<T>(fn: () => Promise<T>, ok?: string): Promise<T | undefined> {
+  try {
+    const r = await fn();
+    if (ok) toast(ok);
+    return r;
+  } catch (e: any) {
+    toast(e?.message || String(e), true);
+    return undefined;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Veri yükleme kancası
+// ---------------------------------------------------------------------------
+export function useLoad<T>(fn: () => Promise<T>, deps: unknown[]) {
+  const [data, setData] = useState<T | null>(null);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const fnRef = useRef(fn);
+  fnRef.current = fn;
+  const reload = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
+    try {
+      const d = await fnRef.current();
+      setData(d);
+      setError("");
+    } catch (e: any) {
+      setError(e?.message || String(e));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+  useEffect(() => {
+    reload();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, deps);
+  return { data, setData, error, loading, reload };
+}
+
+export function Loading({ text = "Yükleniyor…" }: { text?: string }) {
+  return (
+    <div className="grid place-items-center py-16 text-sm text-neutral-500">
+      <div className="mb-3 h-8 w-8 animate-spin rounded-full border-2 border-neutral-700 border-t-g" />
+      {text}
+    </div>
+  );
+}
+
+export function ErrorBox({ text, retry }: { text: string; retry?: () => void }) {
+  return (
+    <div className="card border-red-500/40 text-sm">
+      <div className="mb-2 text-red-400">⚠️ {text}</div>
+      {retry && (
+        <button className="btn text-sm" onClick={retry}>
+          Tekrar dene
+        </button>
+      )}
+    </div>
+  );
+}
+
+export function Spinner() {
+  return <span className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent align-[-2px]" />;
+}
+
+/** Yükleniyor durumlu buton */
+export function AsyncButton({ onClick, children, className = "pri", disabled }: { onClick: () => Promise<unknown>; children: ReactNode; className?: string; disabled?: boolean }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <button
+      className={className}
+      disabled={busy || disabled}
+      onClick={async () => {
+        setBusy(true);
+        try {
+          await onClick();
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      {busy ? <Spinner /> : children}
+    </button>
+  );
+}
+
+export function Stars({ value, onChange, size = "text-2xl" }: { value: number; onChange?: (v: number) => void; size?: string }) {
+  return (
+    <div className={`flex gap-1 ${size}`}>
+      {[1, 2, 3, 4, 5].map((i) => (
+        <button key={i} type="button" disabled={!onChange} onClick={() => onChange?.(i)} className={i <= value ? "text-amber-400" : "text-neutral-700"} aria-label={`${i} yıldız`}>
+          ★
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function Tabs<T extends string>({ value, onChange, items }: { value: T; onChange: (v: T) => void; items: [T, ReactNode][] }) {
+  return (
+    <div className="mb-3 flex gap-1 overflow-x-auto rounded-xl bg-neutral-900 p-1">
+      {items.map(([id, label]) => (
+        <button key={id} onClick={() => onChange(id)} className={`flex-1 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium transition ${value === id ? "bg-neutral-700 text-white" : "text-neutral-400"}`}>
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function Field({ label, children, hint }: { label: string; children: ReactNode; hint?: string }) {
+  return (
+    <label className="mb-3 block">
+      <span className="mb-1 block text-xs text-neutral-400">{label}</span>
+      {children}
+      {hint && <span className="mt-1 block text-[11px] text-neutral-500">{hint}</span>}
+    </label>
+  );
+}
+
+export function BottomNav<T extends string>({ items, value, onChange }: { items: [T, string, string, number?][]; value: T; onChange: (v: T) => void }) {
+  return (
+    <nav className="fixed bottom-0 left-0 right-0 z-20 mx-auto max-w-2xl border-t border-neutral-800 bg-neutral-950/95 pb-[env(safe-area-inset-bottom)] pt-1.5 backdrop-blur" style={{ display: "grid", gridTemplateColumns: `repeat(${items.length}, 1fr)` }}>
+      {items.map(([id, ic, l, badge]) => (
+        <button key={id} onClick={() => onChange(id)} className={`relative flex flex-col items-center py-1 text-[11px] ${value === id ? "text-g" : "text-neutral-400"}`}>
+          <span className={`text-xl transition ${value === id ? "scale-110" : "opacity-70 grayscale"}`}>{ic}</span>
+          {l}
+          {!!badge && <span className="absolute right-[22%] top-0 min-w-[18px] rounded-full bg-o px-1 text-[10px] font-bold text-black">{badge}</span>}
+        </button>
+      ))}
+    </nav>
+  );
+}
+
+export async function copyText(text: string, msg = "Kopyalandı") {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(msg);
+  } catch {
+    prompt("Kopyala:", text);
+  }
 }
