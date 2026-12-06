@@ -303,8 +303,23 @@ function update_(name, obj) {
 }
 
 function delete_(name, objs) {
+  if (!objs.length) return;
   const t = table_(name);
-  objs.map((o) => o._row).sort((a, b) => b - a).forEach((r) => t.sh.deleteRow(r));
+  if (objs.length <= 2) {
+    objs.map((o) => o._row).sort((a, b) => b - a).forEach((r) => t.sh.deleteRow(r));
+  } else {
+    // Çok satır silinirken her satır ayrı bir E-Tablo çağrısı olmasın: kalan satırlar tek seferde yeniden yazılır
+    const del = {};
+    objs.forEach((o) => { del[o._row] = 1; });
+    const last = t.sh.getLastRow();
+    if (last >= 2) {
+      const width = Math.max(t.headers.length, t.sh.getLastColumn());
+      const range = t.sh.getRange(2, 1, last - 1, width);
+      const keep = range.getValues().filter((_, i) => !del[i + 2]);
+      range.clearContent();
+      if (keep.length) t.sh.getRange(2, 1, keep.length, width).setValues(keep);
+    }
+  }
   MEMO_[name] = null;
 }
 
@@ -504,9 +519,16 @@ function availability_() {
 
 /** Önümüzdeki günlerin boş randevu saatleri: { "2026-12-07": ["09:00","10:00"], ... } */
 function freeSlots_() {
-  const today = today_(), now = now_();
+  const today = today_(), now = now_(), last = addDays_(today, CONFIG.BOOKING_DAYS);
+  const alive = {};
+  table_('Ogrenciler').rows.forEach((s) => { alive[s.ID] = 1; });
+  // Gün -> o gündeki aktif randevuların başlangıç dakikaları (silinmiş öğrencilerin kayıtları saati kapatmaz)
   const taken = {};
-  table_('Randevular').rows.forEach((r) => { if (r.Durum === 'Bekliyor' || r.Durum === 'Onayli') taken[r.Tarih + ' ' + r.Saat] = 1; });
+  table_('Randevular').rows.forEach((r) => {
+    if ((r.Durum === 'Bekliyor' || r.Durum === 'Onayli') && alive[r.OgrenciID] && r.Tarih >= today && r.Tarih <= last && isHm_(r.Saat)) {
+      (taken[r.Tarih] = taken[r.Tarih] || []).push(toMin_(r.Saat));
+    }
+  });
   const avail = availability_();
   const out = {};
   for (let i = 0; i < CONFIG.BOOKING_DAYS; i++) {
@@ -517,7 +539,8 @@ function freeSlots_() {
       for (let m = toMin_(a.Baslangic); m + step <= toMin_(a.Bitis); m += step) {
         const t = fromMin_(m);
         if (i === 0 && t <= now) continue;
-        if (taken[date + ' ' + t] || list.indexOf(t) > -1) continue;
+        // Slot [m, m+step) ile bir randevu [a, a+step) çakışıyorsa dolu sayılır (09:30'daki ders 09:00 ve 10:00 slotlarını da kapatır)
+        if ((taken[date] || []).some((a) => a < m + step && m < a + step) || list.indexOf(t) > -1) continue;
         list.push(t);
       }
     });
@@ -621,6 +644,9 @@ function coachDeleteStudent_(d) {
   const st = t.rows.find((r) => r.ID === d.id);
   if (!st) fail_('Öğrenci bulunamadı.');
   delete_('AntrenmanProgramlari', table_('AntrenmanProgramlari').rows.filter((r) => r.OgrenciID === st.ID));
+  table_('Randevular').rows
+    .filter((r) => r.OgrenciID === st.ID && (r.Durum === 'Bekliyor' || r.Durum === 'Onayli'))
+    .forEach((r) => { r.Durum = 'Iptal'; update_('Randevular', r); });
   delete_('Ogrenciler', [st]);
   return true;
 }
@@ -815,12 +841,31 @@ function studentLogExercise_(d, ctx) {
 function studentRequestAppointment_(d, ctx) {
   const st = ctx.student;
   if (!isYmd_(d.Tarih) || !isHm_(d.Saat)) fail_('Bir saat seçin.');
-  const active = table_('Randevular').rows.filter((r) => r.OgrenciID === st.ID && (r.Durum === 'Bekliyor' || r.Durum === 'Onayli'));
+  // Yalnızca saati gelmemiş aktif randevular sayılır: geçmişte kalmış onay bekleyen/işaretlenmemiş
+  // randevular öğrencinin yeni randevu almasını engellemez (ön yüzdeki hesapla aynı kural).
+  const active = upcomingActive_(st.ID);
   if (st.KalanDers <= active.length) fail_(st.KalanDers <= 0 ? 'Paketinde kalan ders yok. Antrenörünle iletişime geç.' : 'Kalan ders sayın kadar aktif randevun zaten var.');
   if (!isFreeSlot_(d.Tarih, d.Saat)) fail_('Bu saat artık müsait değil. Başka bir saat seç.');
   const o = { RandevuID: id_('r'), OgrenciID: st.ID, Tarih: d.Tarih, Saat: d.Saat, Durum: 'Bekliyor', Not: String(d.Not || '').slice(0, 200), DersDusuldu: 0, OlusturmaZamani: stamp_() };
   insert_('Randevular', [o]);
-  return o;
+  return bookingState_(st, o);
+}
+
+/** Saati gelmemiş, onay bekleyen veya onaylı randevular */
+function upcomingActive_(studentId) {
+  const today = today_(), now = now_();
+  return table_('Randevular').rows.filter((r) => r.OgrenciID === studentId && (r.Durum === 'Bekliyor' || r.Durum === 'Onayli') &&
+    (r.Tarih > today || (r.Tarih === today && r.Saat >= now)));
+}
+
+/** Randevu işleminden sonra ön yüzün ikinci bir istek atmadan ekranı güncelleyebilmesi için güncel durum */
+function bookingState_(st, appt) {
+  return {
+    appointment: clean_(appt),
+    appointments: table_('Randevular').rows.filter((r) => r.OgrenciID === st.ID).map(clean_).sort((a, b) => (a.Tarih + a.Saat).localeCompare(b.Tarih + b.Saat)),
+    freeSlots: freeSlots_(),
+    student: publicStudent_(st),
+  };
 }
 
 function studentCancelAppointment_(d, ctx) {
@@ -829,7 +874,7 @@ function studentCancelAppointment_(d, ctx) {
   if (appt.Durum !== 'Bekliyor' && appt.Durum !== 'Onayli') fail_('Bu randevu iptal edilemez.');
   if (appt.Tarih < today_() || (appt.Tarih === today_() && appt.Saat <= now_())) fail_('Geçmiş randevu iptal edilemez.');
   setStatus_(appt, 'Iptal');
-  return clean_(appt);
+  return bookingState_(ctx.student, appt);
 }
 
 /** Haftalık check-in: aynı hafta içinde tekrar gönderilirse o haftanın kaydı güncellenir. */

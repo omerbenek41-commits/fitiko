@@ -67,6 +67,10 @@ const day = Object.keys(slots).sort().pop();
 const t = slots[day][0];
 const a = stu("KAYA42", "student.requestAppointment", { Tarih: day, Saat: t });
 assert.ok(a.ok, a.error);
+// Yanıt güncel durumu taşır: ikinci bir istek atmadan ekran güncellenebilir
+assert.ok(a.data.appointments.some((x) => x.RandevuID === a.data.appointment.RandevuID));
+assert.ok(!(a.data.freeSlots[day] || []).includes(t), "alınan saat boş listeden düşmeli");
+a.data = a.data.appointment;
 assert.equal(stu("AYDN18", "student.requestAppointment", { Tarih: day, Saat: t }).ok, false, "çakışma");
 assert.ok(!(stu("AYDN18", "student.dashboard", {}).data.freeSlots[day] || []).includes(t));
 coach("coach.setAppointment", { id: a.data.RandevuID, status: "Tamamlandi" });
@@ -76,6 +80,41 @@ coach("coach.setAppointment", { id: a.data.RandevuID, status: "Tamamlandi" });
 assert.equal(coach("coach.studentDetail", { id: ayse.ID }).student.KalanDers, 10, "iki kez düşmemeli");
 coach("coach.setAppointment", { id: a.data.RandevuID, status: "Iptal" });
 assert.equal(coach("coach.studentDetail", { id: ayse.ID }).student.KalanDers, 11, "iptalde iade");
+
+// Geçmişte kalmış (onay bekleyen / işaretlenmemiş) randevular yeni randevuyu engellemez
+{
+  const yesterday = new Date(Date.now() - 864e5);
+  const y = `${yesterday.getFullYear()}-${pad(yesterday.getMonth() + 1)}-${pad(yesterday.getDate())}`;
+  const det0 = coach("coach.studentDetail", { id: ayse.ID });
+  const kalan = det0.student.KalanDers;
+  coach("coach.saveStudent", { student: { ...det0.student, KalanDers: 1, ToplamDers: det0.student.ToplamDers } });
+  // Öğrencinin aktif randevularını temizle, sonra dün için onaylı bir ders ekle
+  det0.appointments.filter((x) => x.Durum === "Bekliyor" || x.Durum === "Onayli").forEach((x) => coach("coach.setAppointment", { id: x.RandevuID, status: "Iptal" }));
+  coach("coach.createAppointment", { studentId: ayse.ID, Tarih: y, Saat: "10:00" });
+  const fs = stu("KAYA42", "student.dashboard", {}).data.freeSlots;
+  const d2 = Object.keys(fs).sort()[0];
+  const b = stu("KAYA42", "student.requestAppointment", { Tarih: d2, Saat: fs[d2][0] });
+  assert.ok(b.ok, "geçmiş randevu engellememeli: " + b.error);
+  assert.equal(stu("KAYA42", "student.requestAppointment", { Tarih: d2, Saat: fs[d2][1] || fs[d2][0] }).ok, false, "paket sınırı yine geçerli");
+  const c = stu("KAYA42", "student.cancelAppointment", { id: b.data.appointment.RandevuID });
+  assert.ok(c.ok, c.error);
+  assert.ok(c.data.freeSlots[d2].includes(fs[d2][0]), "iptal edilen saat yeniden boşalmalı");
+  coach("coach.saveStudent", { student: { ...det0.student, KalanDers: kalan } });
+}
+
+// Çakışma: antrenörün 30 dk kaydırılmış eklediği ders, kesişen slotları kapatır
+{
+  const fs = stu("AYDN18", "student.dashboard", {}).data.freeSlots;
+  const d3 = Object.keys(fs).sort().pop();
+  const first = fs[d3][0];
+  const [h, mi] = first.split(":").map(Number);
+  const shifted = `${pad(h + Math.floor((mi + 30) / 60))}:${pad((mi + 30) % 60)}`;
+  const aydin = dash.students.find((x) => x.ErisimKodu === "AYDN18");
+  coach("coach.createAppointment", { studentId: aydin.ID, Tarih: d3, Saat: shifted });
+  const after = stu("KAYA42", "student.dashboard", {}).data.freeSlots[d3] || [];
+  assert.ok(!after.includes(first), "kesişen slot dolu görünmeli");
+  assert.equal(stu("KAYA42", "student.requestAppointment", { Tarih: d3, Saat: first }).ok, false);
+}
 
 // Check-in aynı hafta güncellenir
 const before = coach("coach.studentDetail", { id: ayse.ID }).progress.length;
@@ -94,8 +133,27 @@ assert.deepEqual(saved.map((x) => x.ID), prog.map((x) => x.ID));
 const n = coach("coach.saveStudent", { student: { AdSoyad: "Çağrı Şahin", Hedef: "Kondisyon", BaslangicKilo: 80, KalanDers: 10 } });
 assert.match(n.ErisimKodu, /^SAHI\d{2}$/);
 assert.equal(call({ action: "coach.saveStudent", token, data: { student: { AdSoyad: "X", Hedef: "Kondisyon", ErisimKodu: "KAYA42" } } }).ok, false);
-coach("coach.deleteStudent", { id: n.ID });
+// Silinen öğrencinin aktif randevusu o saati herkese kapatmamalı
+{
+  const fs = stu("KAYA42", "student.dashboard", {}).data.freeSlots;
+  const d4 = Object.keys(fs).sort()[0];
+  const slot = fs[d4][0];
+  coach("coach.createAppointment", { studentId: n.ID, Tarih: d4, Saat: slot });
+  assert.ok(!(stu("KAYA42", "student.dashboard", {}).data.freeSlots[d4] || []).includes(slot));
+  coach("coach.deleteStudent", { id: n.ID });
+  assert.ok(stu("KAYA42", "student.dashboard", {}).data.freeSlots[d4].includes(slot), "silinen öğrencinin saati boşalmalı");
+}
 assert.equal(coach("coach.dashboard", {}).students.length, 2);
+
+// Çok satırlı silme (program kaydı) diğer öğrencilerin satırlarını bozmamalı
+{
+  const aydin = dash.students.find((x) => x.ErisimKodu === "AYDN18");
+  const before = coach("coach.studentDetail", { id: aydin.ID }).program;
+  const mine = coach("coach.studentDetail", { id: ayse.ID }).program;
+  coach("coach.saveProgram", { studentId: ayse.ID, items: mine.slice(0, 1) });
+  assert.equal(coach("coach.studentDetail", { id: ayse.ID }).program.length, 1);
+  assert.deepEqual(coach("coach.studentDetail", { id: aydin.ID }).program, before);
+}
 
 // Kullanıcı adı / şifre değiştirme
 const other = call({ action: "login", data: { role: "coach", username: "admin", password: "1234" } }).data.token;

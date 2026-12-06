@@ -22,6 +22,7 @@ export default function Meals({ ctx }: { ctx: Ctx }) {
   const stale = data.date !== date;
 
   async function addWater(ml: number) {
+    if (stale) return; // önceki günün verisi ekrandayken kayıt yanlış güne yazılmasın
     // İyimser güncelleme: sayaç hemen değişir, sunucu arkada kaydeder
     const tmp: Meal = { KayitID: "tmp" + Date.now(), Tarih: date, OgrenciID: s.ID, OgunTipi: "Su", Aciklama: "", Kalori: 0, Protein: 0, SuLitre: ml / 1000, Zaman: new Date().toISOString() };
     if (ml > 0) ctx.update((d) => ({ ...d, meals: [...d.meals, tmp] }));
@@ -36,6 +37,7 @@ export default function Meals({ ctx }: { ctx: Ctx }) {
   }
 
   async function del(m: Meal) {
+    if (stale) return;
     if (!confirm(`"${m.Aciklama}" silinsin mi?`)) return;
     if (m.KayitID.startsWith("tmp")) return toast("Kaydediliyor, birazdan tekrar dene.");
     ctx.update((d) => ({ ...d, meals: d.meals.filter((x) => x.KayitID !== m.KayitID) }));
@@ -90,13 +92,13 @@ export default function Meals({ ctx }: { ctx: Ctx }) {
             ))}
           </div>
           <div className="grid grid-cols-3 gap-2">
-            <button className="btn text-sm" disabled={water <= 0} onClick={() => addWater(-250)}>
+            <button className="btn text-sm" disabled={stale || water <= 0} onClick={() => addWater(-250)}>
               − 250 ml
             </button>
-            <button className="rounded-xl bg-sky-400 px-3 py-2 font-bold text-black active:scale-95" onClick={() => addWater(250)}>
+            <button className="rounded-xl bg-sky-400 px-3 py-2 font-bold text-black active:scale-95 disabled:opacity-40" disabled={stale} onClick={() => addWater(250)}>
               + 250 ml
             </button>
-            <button className="rounded-xl bg-sky-400/80 px-3 py-2 font-bold text-black active:scale-95" onClick={() => addWater(500)}>
+            <button className="rounded-xl bg-sky-400/80 px-3 py-2 font-bold text-black active:scale-95 disabled:opacity-40" disabled={stale} onClick={() => addWater(500)}>
               + 500 ml
             </button>
           </div>
@@ -136,7 +138,7 @@ export default function Meals({ ctx }: { ctx: Ctx }) {
                   </button>
                 </div>
               ))}
-              <button className="mt-2 w-full rounded-lg border border-dashed border-neutral-700 py-1.5 text-sm text-g" onClick={() => setAdding(t)}>
+              <button className="mt-2 w-full rounded-lg border border-dashed border-neutral-700 py-1.5 text-sm text-g disabled:opacity-40" disabled={stale} onClick={() => setAdding(t)}>
                 + Ekle
               </button>
             </div>

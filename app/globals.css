@@ -2,7 +2,16 @@
 @tailwind components;
 @tailwind utilities;
 
-html { color-scheme: dark; -webkit-tap-highlight-color: transparent; }
+html {
+  color-scheme: dark;
+  -webkit-tap-highlight-color: transparent;
+  /* Kısa/uzun sayfalar arasında geçerken kaydırma çubuğu belirip kaybolunca ortalanmış düzen ve alt menü kaymasın */
+  scrollbar-gutter: stable;
+  /* iOS yatay çevirmede yazıları kendiliğinden büyütmesin */
+  -webkit-text-size-adjust: 100%;
+}
+/* Alt menü kendi katmanında çizilsin: iOS'ta kaydırma/ekran değişiminde zıplamasın */
+.bottom-nav { transform: translateZ(0); -webkit-backface-visibility: hidden; backface-visibility: hidden; }
 body {
   background: #0d0f0e;
   color: #eef2ef;

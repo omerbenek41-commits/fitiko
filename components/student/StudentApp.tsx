@@ -32,11 +32,23 @@ export default function StudentApp() {
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [tab]);
+  // Uygulamaya geri dönülünce tazele. Bu arada gün değiştiyse (gece açık kalan uygulama) bugüne geç:
+  // aksi halde dünün öğünleri/antrenmanı ve geçmiş randevu saatleri gösteriliyordu.
+  const lastDay = useRef(today());
   useEffect(() => {
-    const f = () => document.visibilityState === "visible" && reload();
+    const f = () => {
+      if (document.visibilityState !== "visible") return;
+      const t = today();
+      if (t !== lastDay.current) {
+        const prev = lastDay.current;
+        lastDay.current = t;
+        if (date === prev) return setDate(t); // anahtar değişir, veri zaten yeniden yüklenir
+      }
+      reload();
+    };
     document.addEventListener("visibilitychange", f);
     return () => document.removeEventListener("visibilitychange", f);
-  }, [reload]);
+  }, [reload, date]);
 
   if (!data)
     return error ? (
