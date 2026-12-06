@@ -7,9 +7,9 @@ import { Spinner, Tabs } from "./ui";
 function Logo() {
   return (
     <div className="mb-8 text-center">
-      <div className="mx-auto mb-3 grid h-16 w-16 place-items-center rounded-2xl bg-g text-3xl font-black text-black shadow-[0_0_40px_-8px] shadow-g">PT</div>
+      <img src="./icon.svg" alt="" width={80} height={80} className="mx-auto mb-3 h-20 w-20 rounded-[22%] shadow-[0_0_40px_-8px] shadow-g ring-1 ring-neutral-800" />
       <h1 className="text-3xl font-black tracking-tight">
-        PT<span className="text-g">-Flow</span>
+        Fiti<span className="text-g">ko</span>
       </h1>
       <p className="mt-1 text-sm text-neutral-400">Antrenör & öğrenci takip sistemi</p>
     </div>

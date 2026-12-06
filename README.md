@@ -1,4 +1,4 @@
-# PT-Flow — Sıfır Maliyetli Antrenör & Öğrenci Yönetim Sistemi
+# Fitiko — Sıfır Maliyetli Antrenör & Öğrenci Yönetim Sistemi
 
 Bireysel bir fitness antrenörünün öğrencilerini yönettiği; öğrencilerin de öğün, su, antrenman, randevu ve haftalık check-in girdiği **mobil öncelikli, PWA destekli** web uygulaması.
 

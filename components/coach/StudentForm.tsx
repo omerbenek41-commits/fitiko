@@ -38,7 +38,7 @@ export default function StudentForm({ initial, onSaved }: { initial?: Student; o
           <button
             className="btn flex-1"
             onClick={() => {
-              const text = `Merhaba ${created.AdSoyad.split(" ")[0]}! PT-Flow giriş kodun: ${created.ErisimKodu}\n${location.origin}${location.pathname}`;
+              const text = `Merhaba ${created.AdSoyad.split(" ")[0]}! Fitiko giriş kodun: ${created.ErisimKodu}\n${location.origin}${location.pathname}`;
               if (navigator.share) navigator.share({ text }).catch(() => {});
               else copyText(text, "Mesaj kopyalandı");
             }}

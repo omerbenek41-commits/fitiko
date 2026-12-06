@@ -1,6 +1,6 @@
-// PT-Flow service worker: uygulama kabuğunu önbelleğe alır (hızlı açılış, ana ekrana eklenebilir PWA).
+// Fitiko service worker: uygulama kabuğunu önbelleğe alır (hızlı açılış, ana ekrana eklenebilir PWA).
 // Google Apps Script API istekleri farklı kaynakta olduğu için önbelleğe alınmaz; veriler her zaman canlıdır.
-const CACHE = "ptflow-v3";
+const CACHE = "fitiko-v4"; // sürüm değişince eski ikon/dosyalar temizlenir
 const CORE = ["./", "./index.html", "./manifest.webmanifest", "./icon.svg"];
 
 self.addEventListener("install", (e) => {

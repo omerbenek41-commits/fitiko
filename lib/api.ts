@@ -179,7 +179,7 @@ async function send<T>(action: string, data: Record<string, unknown>): Promise<T
     try {
       res = await r.json();
     } catch {
-      console.error("PT-Flow: geçersiz yanıt (Apps Script dağıtımı ve 'Herkes' erişimini kontrol et)", r.status);
+      console.error("Fitiko: geçersiz yanıt (Apps Script dağıtımı ve 'Herkes' erişimini kontrol et)", r.status);
       throw new Error("Şu an bağlanılamıyor. Biraz sonra tekrar dene.");
     }
   }
@@ -188,7 +188,7 @@ async function send<T>(action: string, data: Record<string, unknown>): Promise<T
     if (msg.startsWith("AUTH:")) setSession(null);
     // Teknik sunucu hatalarını kullanıcıya sade bir mesajla göster, ayrıntı konsolda kalsın
     if (/^(Sunucu hatası|Bilinmeyen işlem)/.test(msg)) {
-      console.error("PT-Flow:", msg);
+      console.error("Fitiko:", msg);
       throw new Error("Bir sorun oluştu. Lütfen tekrar dene.");
     }
     throw new Error(msg.replace(/^AUTH:\s*/, ""));
