@@ -6,7 +6,7 @@ Bu adımları sırayla yap. Her adımda ne göreceğin de yazıyor.
 
 ## ADIM 1: Code.gs dosyasını aç
 1. `apps-script/Code.gs` dosyasını indir.
-   - GitHub'dan: https://github.com/omerbenek41-commits/fitiko/blob/claude/hopeful-hamilton-v18ild/apps-script/Code.gs → sağ üstteki **Raw** düğmesine bas.
+   - GitHub'dan: https://github.com/omerbenek41-commits/fitiko/blob/main/apps-script/Code.gs → sağ üstteki **Raw** düğmesine bas.
 2. Dosyaya sağ tıkla → **Birlikte aç → Not Defteri**. (Raw sayfasındaysan doğrudan o sayfada devam et.)
 3. **Ctrl + A** (hepsini seç), sonra **Ctrl + C** (kopyala).
 4. Bu pencereyi kapatma, açık kalsın.
@@ -86,8 +86,8 @@ Bu adımları sırayla yap. Her adımda ne göreceğin de yazıyor.
 ## ADIM 8: Uygulamaya bağla
 1. PT-Flow uygulamasını aç.
 2. "Sunucu bağlantısı" kutusuna bu adresi yapıştır ve **Bağlan**'a bas.
-3. **Antrenörüm** sekmesine geç, PIN olarak **1234** yaz ve gir.
-4. **Ayarlar**'dan PIN'ini değiştir.
+3. **Antrenörüm** sekmesine geç. Kullanıcı adı **admin**, şifre **1234** yaz ve gir.
+4. Karşına **"Hesabını oluştur"** ekranı çıkar: kendi kullanıcı adını ve en az 6 karakterli şifreni belirle. Bundan sonra hep bunlarla girersin.
 5. Ayarlar'da müsait saatlerini kaydet, sonra **+ Öğrenci** ile öğrenci ekle ve çıkan 6 haneli kodu öğrenciye gönder.
 
 ---
@@ -100,7 +100,16 @@ Bu adımları sırayla yap. Her adımda ne göreceğin de yazıyor.
 | Uygulama "sunucuya ulaşılamadı" diyor | Adres `/exec` ile bitmeli (`/dev` değil). İnternet bağlantını kontrol et. |
 | Sekmeler oluşmadı | ADIM 5'i tekrar yap, izin ekranını sonuna kadar onayla. |
 | `out/index.html`'e çift tıklayınca boş sayfa | Uygulama dosyadan açılmaz; `npm run dev` ile ya da Netlify/Vercel'e yükleyerek aç. |
-| PIN'i unuttum | Apps Script'te fonksiyon listesinden **resetAdminPin** seç → ▶ Çalıştır. PIN `1234` olur. |
+| Şifremi unuttum | Apps Script'te fonksiyon listesinden **resetAdminLogin** seç → ▶ Çalıştır. Giriş `admin` / `1234` olur, ilk girişte yeni şifreni belirlersin. |
 | Code.gs'yi değiştirdim | **Dağıt → Dağıtımları yönet → ✏️ → Sürüm: Yeni sürüm → Dağıt** (adres değişmez). |
+
+## Code.gs'yi güncelleme (yeni sürüm geldiğinde)
+1. GitHub'dan yeni `apps-script/Code.gs`'yi kopyala (Raw → Ctrl+A → Ctrl+C).
+2. Apps Script'te eski kodun hepsini seçip sil, yenisini yapıştır, **Ctrl+S** ile kaydet.
+3. **Dağıt → Dağıtımları yönet** → dağıtımının yanındaki **✏️ (Düzenle)**.
+4. **Sürüm** kutusunda **Yeni sürüm**'ü seç → **Dağıt**.
+5. Adres (`/exec`) değişmez; uygulama hemen yeni kodu kullanır. Verilerin silinmez.
+
+> ⚠️ "Yeni dağıtım" oluşturma; o zaman adres değişir ve uygulama bağlantısını kaybeder.
 
 > Sütun başlıklarını ve sekme adlarını değiştirme; uygulama verileri bu adlarla bulur.

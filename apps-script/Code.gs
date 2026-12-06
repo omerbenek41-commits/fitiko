@@ -11,10 +11,11 @@
  */
 
 const CONFIG = {
-  DEFAULT_ADMIN_PIN: '1234', // İlk girişten sonra uygulamadaki Ayarlar > PIN değiştir ile değiştirin
+  DEFAULT_ADMIN_USER: 'admin', // İlk girişte uygulama kendi kullanıcı adını ve şifreni belirlemeni ister
+  DEFAULT_ADMIN_PASSWORD: '1234',
   TOKEN_DAYS: 30,            // Antrenör oturumunun geçerlilik süresi
   BOOKING_DAYS: 14,          // Öğrencinin kaç gün ilerisi için randevu alabileceği
-  MAX_PIN_FAILS: 5,          // Bu kadar hatalı PIN denemesinden sonra 5 dk kilit
+  MAX_LOGIN_FAILS: 5,        // Bu kadar hatalı girişten sonra 5 dk kilit
 };
 
 const SCHEMA_VERSION = '1';
@@ -67,15 +68,15 @@ function doPost(e) {
 /** Apps Script düzenleyicisinden elle çalıştırılabilir: sekmeleri oluşturur. */
 function setup() {
   ensureSetup_(true);
-  return 'Kurulum tamam. Antrenör PIN: ' + adminPin_();
+  const c = adminCreds_();
+  return 'Kurulum tamam. Antrenör kullanıcı adı: ' + c.user + (c.isDefault ? ' / şifre: ' + CONFIG.DEFAULT_ADMIN_PASSWORD : '');
 }
 
-/** PIN'i unutursanız düzenleyiciden çalıştırın: PIN varsayılana döner. */
-function resetAdminPin() {
-  props_().deleteProperty('ADMIN_PIN');
-  props_().deleteProperty('PIN_FAILS');
-  props_().deleteProperty('PIN_LOCK_UNTIL');
-  return 'PIN sıfırlandı: ' + CONFIG.DEFAULT_ADMIN_PIN;
+/** Şifreni unutursan düzenleyiciden çalıştır: giriş admin / 1234 olur, ilk girişte yenisini belirlersin. */
+function resetAdminLogin() {
+  const p = props_();
+  ['ADMIN_USER', 'ADMIN_HASH', 'ADMIN_SALT', 'ADMIN_PIN', 'LOGIN_FAILS', 'LOGIN_LOCK_UNTIL'].forEach((k) => p.deleteProperty(k));
+  return 'Antrenör girişi sıfırlandı: ' + CONFIG.DEFAULT_ADMIN_USER + ' / ' + CONFIG.DEFAULT_ADMIN_PASSWORD;
 }
 
 /* ============================================================
@@ -100,7 +101,7 @@ const ACTIONS = {
   'coach.saveAvailability': coachSaveAvailability_,
   'coach.setAppointment': coachSetAppointment_,
   'coach.createAppointment': coachCreateAppointment_,
-  'coach.changePin': coachChangePin_,
+  'coach.changeCredentials': coachChangeCredentials_,
   'student.dashboard': studentDashboard_,
   'student.addMeal': studentAddMeal_,
   'student.deleteMeal': studentDeleteMeal_,
@@ -187,7 +188,6 @@ function ensureSetup_(force) {
       if (h && NUMERIC.indexOf(h) === -1) sh.getRange(1, i + 1, sh.getMaxRows(), 1).setNumberFormat('@');
     });
   });
-  if (!p.getProperty('ADMIN_PIN')) p.setProperty('ADMIN_PIN', CONFIG.DEFAULT_ADMIN_PIN);
   p.setProperty('SCHEMA_V', SCHEMA_VERSION);
 }
 
@@ -227,10 +227,22 @@ function table_(name) {
 
 function rowOf_(t, obj) { return t.headers.map((h) => (obj[h] === undefined || obj[h] === null ? '' : obj[h])); }
 
+/** Sekmede yeterli satır yoksa ekler (yeni E-Tablo sekmeleri 1000 satırla başlar). */
+function ensureRows_(t, lastRow) {
+  const max = t.sh.getMaxRows();
+  if (lastRow <= max) return;
+  const add = lastRow - max + 1000;
+  t.sh.insertRowsAfter(max, add);
+  t.headers.forEach((h, i) => {
+    if (h && NUMERIC.indexOf(h) === -1) t.sh.getRange(max + 1, i + 1, add, 1).setNumberFormat('@');
+  });
+}
+
 function insert_(name, objs) {
   if (!objs.length) return;
   const t = table_(name);
   const start = t.sh.getLastRow() + 1;
+  ensureRows_(t, start + objs.length - 1);
   t.sh.getRange(start, 1, objs.length, t.headers.length).setValues(objs.map((o) => rowOf_(t, o)));
   MEMO_[name] = null;
 }
@@ -273,27 +285,82 @@ function isHm_(s) { return /^\d{2}:\d{2}$/.test(String(s)); }
  * Kimlik doğrulama
  * ============================================================ */
 
-function adminPin_() { return props_().getProperty('ADMIN_PIN') || CONFIG.DEFAULT_ADMIN_PIN; }
+/** SHA-256 (saf JS; şifreler E-Tabloda/özelliklerde düz metin olarak tutulmaz) */
+function sha256_(str) {
+  const bytes = [];
+  const enc = unescape(encodeURIComponent(String(str)));
+  for (let i = 0; i < enc.length; i++) bytes.push(enc.charCodeAt(i));
+  const K = [0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01,
+    0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
+    0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70,
+    0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a,
+    0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2];
+  const H = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+  const bitLen = bytes.length * 8;
+  bytes.push(0x80);
+  while (bytes.length % 64 !== 56) bytes.push(0);
+  for (let i = 7; i >= 0; i--) bytes.push(i >= 4 ? 0 : (bitLen >>> (i * 8)) & 0xff);
+  const rotr = (x, n) => (x >>> n) | (x << (32 - n));
+  const W = new Array(64);
+  for (let off = 0; off < bytes.length; off += 64) {
+    for (let t = 0; t < 16; t++) W[t] = (bytes[off + t * 4] << 24) | (bytes[off + t * 4 + 1] << 16) | (bytes[off + t * 4 + 2] << 8) | bytes[off + t * 4 + 3];
+    for (let t = 16; t < 64; t++) {
+      const s0 = rotr(W[t - 15], 7) ^ rotr(W[t - 15], 18) ^ (W[t - 15] >>> 3);
+      const s1 = rotr(W[t - 2], 17) ^ rotr(W[t - 2], 19) ^ (W[t - 2] >>> 10);
+      W[t] = (W[t - 16] + s0 + W[t - 7] + s1) | 0;
+    }
+    let a = H[0], b = H[1], c = H[2], d = H[3], e = H[4], f = H[5], g = H[6], h = H[7];
+    for (let t = 0; t < 64; t++) {
+      const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+      const t1 = (h + S1 + ((e & f) ^ (~e & g)) + K[t] + W[t]) | 0;
+      const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+      const t2 = (S0 + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+      h = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
+    }
+    H[0] = (H[0] + a) | 0; H[1] = (H[1] + b) | 0; H[2] = (H[2] + c) | 0; H[3] = (H[3] + d) | 0;
+    H[4] = (H[4] + e) | 0; H[5] = (H[5] + f) | 0; H[6] = (H[6] + g) | 0; H[7] = (H[7] + h) | 0;
+  }
+  return H.map((x) => ('00000000' + (x >>> 0).toString(16)).slice(-8)).join('');
+}
+
+function normUser_(u) { return String(u || '').trim().toLocaleLowerCase('tr'); }
+
+/** Antrenör hesabı. Hiç ayarlanmadıysa varsayılan: kullanıcı adı "admin", şifre CONFIG.DEFAULT_ADMIN_PASSWORD
+ *  (eski sürümden PIN kaldıysa şifre olarak o kullanılır). */
+function adminCreds_() {
+  const p = props_();
+  const hash = p.getProperty('ADMIN_HASH');
+  if (hash) return { user: p.getProperty('ADMIN_USER') || 'admin', hash: hash, salt: p.getProperty('ADMIN_SALT') || '', isDefault: false };
+  const pass = p.getProperty('ADMIN_PIN') || CONFIG.DEFAULT_ADMIN_PASSWORD;
+  return { user: CONFIG.DEFAULT_ADMIN_USER, hash: sha256_('|' + pass), salt: '', isDefault: true };
+}
+
+function checkPassword_(c, password) { return sha256_(c.salt + '|' + String(password || '')) === c.hash; }
 
 function login_(d) {
   if (d.role === 'coach') {
     const p = props_();
-    const lockUntil = Number(p.getProperty('PIN_LOCK_UNTIL') || 0);
-    if (Date.now() < lockUntil) fail_('Çok fazla hatalı deneme. Lütfen birkaç dakika sonra tekrar deneyin.');
-    if (String(d.pin || '') !== adminPin_()) {
-      const fails = Number(p.getProperty('PIN_FAILS') || 0) + 1;
-      p.setProperty('PIN_FAILS', String(fails));
-      if (fails >= CONFIG.MAX_PIN_FAILS) {
-        p.setProperty('PIN_LOCK_UNTIL', String(Date.now() + 5 * 60000));
-        p.setProperty('PIN_FAILS', '0');
+    const lockUntil = Number(p.getProperty('LOGIN_LOCK_UNTIL') || 0);
+    if (Date.now() < lockUntil) fail_('Çok fazla hatalı deneme. ' + Math.ceil((lockUntil - Date.now()) / 60000) + ' dakika sonra tekrar deneyin.');
+    const c = adminCreds_();
+    // Eski uygulama sürümleri yalnızca "pin" gönderir
+    const user = d.username === undefined ? c.user : normUser_(d.username);
+    const pass = d.password === undefined ? d.pin : d.password;
+    if (user !== c.user || !checkPassword_(c, pass)) {
+      const fails = Number(p.getProperty('LOGIN_FAILS') || 0) + 1;
+      p.setProperty('LOGIN_FAILS', String(fails));
+      if (fails >= CONFIG.MAX_LOGIN_FAILS) {
+        p.setProperty('LOGIN_LOCK_UNTIL', String(Date.now() + 5 * 60000));
+        p.setProperty('LOGIN_FAILS', '0');
       }
-      fail_('PIN hatalı.');
+      fail_('Kullanıcı adı veya şifre hatalı.');
     }
-    p.setProperty('PIN_FAILS', '0');
-    const token = id_('t') + id_('');
+    p.setProperty('LOGIN_FAILS', '0');
+    const token = id_('t') + id_('') + id_('');
     p.setProperty('TOK_' + token, String(Date.now() + CONFIG.TOKEN_DAYS * 86400000));
     cleanupTokens_();
-    return { role: 'coach', token: token, name: 'Antrenör' };
+    return { role: 'coach', token: token, name: c.user, mustChange: c.isDefault };
   }
   const st = studentByCode_(d.code);
   if (!st) fail_('Erişim kodu bulunamadı. Kodunu antrenörüne sor.');
@@ -324,12 +391,24 @@ function requireStudent_(code) {
   return { student: st };
 }
 
-function coachChangePin_(d) {
-  if (String(d.oldPin || '') !== adminPin_()) fail_('Mevcut PIN hatalı.');
-  const np = String(d.newPin || '');
-  if (!/^\d{4,8}$/.test(np)) fail_('Yeni PIN 4-8 haneli rakamlardan oluşmalı.');
-  props_().setProperty('ADMIN_PIN', np);
-  return true;
+/** Kullanıcı adı / şifre değiştir. Diğer cihazlardaki antrenör oturumları kapatılır. */
+function coachChangeCredentials_(d) {
+  const c = adminCreds_();
+  if (!checkPassword_(c, d.currentPassword)) fail_('Mevcut şifre hatalı.');
+  const user = normUser_(d.newUsername || c.user);
+  if (!/^[a-z0-9çğıöşü._-]{3,30}$/.test(user)) fail_('Kullanıcı adı 3-30 karakter olmalı (harf, rakam, . _ -). Boşluk kullanma.');
+  const pass = String(d.newPassword || '');
+  if (pass.length < 6) fail_('Yeni şifre en az 6 karakter olmalı.');
+  if (pass === CONFIG.DEFAULT_ADMIN_PASSWORD) fail_('Varsayılan şifreyi kullanamazsın.');
+  const salt = id_('s') + id_('');
+  const p = props_();
+  p.setProperty('ADMIN_USER', user);
+  p.setProperty('ADMIN_SALT', salt);
+  p.setProperty('ADMIN_HASH', sha256_(salt + '|' + pass));
+  p.deleteProperty('ADMIN_PIN');
+  const all = p.getProperties();
+  Object.keys(all).forEach((k) => { if (k.indexOf('TOK_') === 0 && k !== 'TOK_' + REQ_.token) p.deleteProperty(k); });
+  return { username: user };
 }
 
 /* ============================================================
@@ -413,7 +492,7 @@ function coachDashboard_() {
     .sort((a, b) => String(a.AdSoyad).localeCompare(String(b.AdSoyad), 'tr'));
   const from = addDays_(today, -14);
   const appts = table_('Randevular').rows.filter((r) => r.Tarih >= from || r.Durum === 'Bekliyor');
-  return { students: students, appointments: appointmentsView_(appts), availability: availability_(), pinIsDefault: adminPin_() === CONFIG.DEFAULT_ADMIN_PIN };
+  return { students: students, appointments: appointmentsView_(appts), availability: availability_(), credsDefault: adminCreds_().isDefault, username: adminCreds_().user };
 }
 
 function asciiUpper_(s) {

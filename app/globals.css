@@ -3,7 +3,20 @@
 @tailwind utilities;
 
 html { color-scheme: dark; -webkit-tap-highlight-color: transparent; }
-body { background: #0d0f0e; color: #eef2ef; }
+body {
+  background: #0d0f0e;
+  color: #eef2ef;
+  /* iPhone çentik / durum çubuğu ve yuvarlak köşeler için güvenli alan */
+  padding-top: env(safe-area-inset-top);
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+}
+/* Durum çubuğunun arkasını kapat: kaydırılan içerik saatin/pilin altında görünmesin */
+.statusbar-shield { position: fixed; top: 0; left: 0; right: 0; height: env(safe-area-inset-top); background: #0d0f0e; z-index: 40; }
+/* iOS Safari 16px'ten küçük yazı alanlarına dokununca sayfayı yakınlaştırır; bunu engelle */
+@supports (-webkit-touch-callout: none) {
+  input.text-sm, input.text-xs, select.text-sm, textarea.text-sm { font-size: 16px; }
+}
 input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 input[type="number"] { -moz-appearance: textfield; }
 

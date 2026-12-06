@@ -45,7 +45,7 @@ export function Sheet({ title, onClose, children }: { title: string; onClose: ()
   }, [onClose]);
   return (
     <div className="fixed inset-0 z-30 flex items-end justify-center bg-black/70" onClick={onClose}>
-      <div className="flex max-h-[92dvh] w-full max-w-2xl flex-col rounded-t-3xl border-t border-neutral-800 bg-neutral-900" onClick={(e) => e.stopPropagation()}>
+      <div className="flex max-h-[calc(100dvh-env(safe-area-inset-top)-1rem)] w-full max-w-2xl flex-col rounded-t-3xl border-t border-neutral-800 bg-neutral-900" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between px-4 pb-2 pt-4">
           <b className="text-lg">{title}</b>
           <button className="grid h-8 w-8 place-items-center rounded-full bg-neutral-800 text-neutral-300" onClick={onClose} aria-label="Kapat">
@@ -171,7 +171,7 @@ export function Toaster() {
     return () => void toastSubs.delete(setList);
   }, []);
   return (
-    <div className="pointer-events-none fixed inset-x-0 top-3 z-50 mx-auto flex max-w-md flex-col items-center gap-2 px-4">
+    <div style={{ top: "calc(env(safe-area-inset-top) + 0.75rem)" }} className="pointer-events-none fixed inset-x-0 z-50 mx-auto flex max-w-md flex-col items-center gap-2 px-4">
       {list.map((t) => (
         <div key={t.id} className={`rounded-xl px-4 py-2.5 text-sm font-medium shadow-lg ${t.err ? "bg-red-500 text-white" : "bg-g text-black"}`}>
           {t.text}

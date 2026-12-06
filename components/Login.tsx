@@ -72,7 +72,9 @@ export default function Login() {
   const [conn, setC] = useState<Conn | null>(() => getConn());
   const [role, setRole] = useState<"student" | "coach">("student");
   const [code, setCode] = useState("");
-  const [pin, setPin] = useState("");
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
 
@@ -80,10 +82,10 @@ export default function Login() {
     e.preventDefault();
     setErr("");
     if (role === "student" && !/^[A-Z0-9]{6}$/.test(code)) return setErr("Erişim kodu 6 karakterdir (ör. KAYA42).");
-    if (role === "coach" && !pin) return setErr("PIN gir.");
+    if (role === "coach" && (!username.trim() || !password)) return setErr("Kullanıcı adı ve şifreni gir.");
     setBusy(true);
     try {
-      const s = await api<Session>("login", role === "coach" ? { role, pin } : { role, code });
+      const s = await api<Session>("login", role === "coach" ? { role, username: username.trim(), password, pin: password } : { role, code });
       setSession(s);
     } catch (e: any) {
       setErr(e?.message || String(e));
@@ -127,8 +129,39 @@ export default function Login() {
               </>
             ) : (
               <>
-                <label className="mb-2 block text-sm text-neutral-300">Yönetici PIN</label>
-                <input className="inp mb-3 text-center text-2xl tracking-[0.4em]" type="password" inputMode="numeric" autoComplete="current-password" placeholder="••••" value={pin} onChange={(e) => setPin(e.target.value)} />
+                <label className="mb-1 block text-sm text-neutral-300" htmlFor="coach-user">
+                  Kullanıcı adı
+                </label>
+                <input
+                  id="coach-user"
+                  className="inp mb-3"
+                  name="username"
+                  autoComplete="username"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  placeholder="kullanıcı adın"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                />
+                <label className="mb-1 block text-sm text-neutral-300" htmlFor="coach-pass">
+                  Şifre
+                </label>
+                <div className="relative mb-3">
+                  <input
+                    id="coach-pass"
+                    className="inp pr-16"
+                    name="password"
+                    type={show ? "text" : "password"}
+                    autoComplete="current-password"
+                    placeholder="••••••"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                  />
+                  <button type="button" className="absolute inset-y-0 right-2 px-2 text-xs text-neutral-400" onClick={() => setShow(!show)}>
+                    {show ? "Gizle" : "Göster"}
+                  </button>
+                </div>
               </>
             )}
             {err && <div className="mb-3 rounded-lg bg-red-500/10 p-2 text-sm text-red-400">{err}</div>}
@@ -139,7 +172,7 @@ export default function Login() {
 
           {conn.mode === "demo" && (
             <div className="card border-dashed text-center text-xs text-neutral-400">
-              🧪 <b className="text-neutral-200">Demo modu</b> · Antrenör PIN: <b className="font-mono text-g">1234</b> · Öğrenci kodları: <b className="font-mono text-g">KAYA42</b>, <b className="font-mono text-g">AYDN18</b>
+              🧪 <b className="text-neutral-200">Demo modu</b> · Antrenör: <b className="font-mono text-g">admin</b> / <b className="font-mono text-g">1234</b> · Öğrenci kodları: <b className="font-mono text-g">KAYA42</b>, <b className="font-mono text-g">AYDN18</b>
               <button
                 className="mt-2 block w-full underline"
                 onClick={() => {
