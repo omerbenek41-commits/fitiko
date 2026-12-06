@@ -13,10 +13,13 @@ const call = (req) => rt.call({ today, now: "06:00", ...req });
 
 console.log(rt.setup());
 const seeded = seedDemo(call);
-let r = call({ action: "login", data: { role: "coach", pin: "0000" } });
+let r = call({ action: "login", data: { role: "coach", username: "admin", password: "0000" } });
 assert.equal(r.ok, false);
-r = call({ action: "login", data: { role: "coach", pin: "1234" } });
-assert.ok(r.ok);
+assert.equal(call({ action: "login", data: { role: "coach", username: "baska", password: "1234" } }).ok, false);
+r = call({ action: "login", data: { role: "coach", username: " Admin ", password: "1234" } });
+assert.ok(r.ok, r.error);
+assert.equal(r.data.mustChange, true);
+assert.ok(call({ action: "login", data: { role: "coach", pin: "1234" } }).ok, "eski sürüm (pin) uyumluluğu");
 const token = r.data.token;
 const coach = (action, data) => { const x = call({ action, token, data }); if (!x.ok) throw new Error(action + ": " + x.error); return x.data; };
 const stu = (code, action, data) => call({ action, code, data });
@@ -94,10 +97,33 @@ assert.equal(call({ action: "coach.saveStudent", token, data: { student: { AdSoy
 coach("coach.deleteStudent", { id: n.ID });
 assert.equal(coach("coach.dashboard", {}).students.length, 2);
 
-// PIN değiştirme
-assert.ok(coach("coach.changePin", { oldPin: "1234", newPin: "9876" }));
+// Kullanıcı adı / şifre değiştirme
+const other = call({ action: "login", data: { role: "coach", username: "admin", password: "1234" } }).data.token;
+assert.equal(call({ action: "coach.changeCredentials", token, data: { currentPassword: "yanlis", newUsername: "omer", newPassword: "guclu-sifre" } }).ok, false);
+assert.equal(call({ action: "coach.changeCredentials", token, data: { currentPassword: "1234", newUsername: "omer", newPassword: "123" } }).ok, false);
+assert.ok(coach("coach.changeCredentials", { currentPassword: "1234", newUsername: "Ömer", newPassword: "guclu-sifre" }));
+assert.equal(coach("coach.dashboard", {}).credsDefault, false);
+assert.equal(call({ action: "coach.dashboard", token: other }).ok, false, "diğer oturumlar kapanmalı");
+assert.equal(call({ action: "login", data: { role: "coach", username: "admin", password: "1234" } }).ok, false);
 assert.equal(call({ action: "login", data: { role: "coach", pin: "1234" } }).ok, false);
-assert.ok(call({ action: "login", data: { role: "coach", pin: "9876" } }).ok);
+const nl = call({ action: "login", data: { role: "coach", username: "ömer", password: "guclu-sifre" } });
+assert.ok(nl.ok, nl.error);
+assert.equal(nl.data.mustChange, false);
+// Kaba kuvvet kilidi
+for (let i = 0; i < 5; i++) call({ action: "login", data: { role: "coach", username: "ömer", password: "x" } });
+assert.match(call({ action: "login", data: { role: "coach", username: "ömer", password: "guclu-sifre" } }).error, /Çok fazla/);
+assert.ok(!Object.values(rt.state.props).includes("guclu-sifre"), "şifre düz metin saklanmamalı");
+
+// 1000 satır sınırı: çok sayıda kayıt eklenebilmeli
+const nl2 = call({ action: "login", data: { role: "coach", username: "ömer", password: "guclu-sifre" } });
+assert.ok(!nl2.ok); // hâlâ kilitli; kilidi kaldırıp devam et
+rt.state.props.LOGIN_LOCK_UNTIL = "0";
+for (let i = 0; i < 1100; i++) {
+  const x = stu("KAYA42", "student.water", { Tarih: today, ml: 250 });
+  if (!x.ok) throw new Error("su kaydı " + i + ": " + x.error);
+}
+assert.ok(rt.state.max.OgunKayitlari > 1000);
+assert.equal(stu("KAYA42", "student.dashboard", {}).data.meals.filter((m) => m.OgunTipi === "Su").length, 1102);
 
 // Sekmeler
 assert.deepEqual(Object.keys(rt.state.sheets).sort(), ["AntrenmanKayitlari", "AntrenmanProgramlari", "GelisimLog", "Musaitlik", "Ogrenciler", "OgunKayitlari", "Randevular"]);

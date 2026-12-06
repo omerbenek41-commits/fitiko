@@ -31,7 +31,7 @@ export type Appointment = { RandevuID: string; OgrenciID: string; Tarih: string;
 export type Checkin = { ID: string; Tarih: string; OgrenciID: string; Kilo: number; BelOlcusu: number; GogusOlcusu: number; KolOlcusu: number; KalcaOlcusu: number; UykuPuani: number; EnerjiPuani: number; Not: string };
 export type Availability = { Gun: string; Baslangic: string; Bitis: string; SlotDakika: number };
 
-export type CoachDashboard = { students: StudentRow[]; appointments: Appointment[]; availability: Availability[]; pinIsDefault: boolean };
+export type CoachDashboard = { students: StudentRow[]; appointments: Appointment[]; availability: Availability[]; credsDefault?: boolean; username?: string };
 export type StudentDetail = { student: Student; durum: StudentStatus; program: ProgramItem[]; progress: Checkin[]; meals: Meal[]; workoutLogs: WorkoutLog[]; appointments: Appointment[] };
 export type StudentDashboard = {
   student: Student;

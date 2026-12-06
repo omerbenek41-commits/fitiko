@@ -4,12 +4,12 @@ Bireysel bir fitness antrenörünün öğrencilerini yönettiği; öğrencilerin
 
 - **Veritabanı:** Google Sheets · **Backend:** Google Apps Script Web App (`apps-script/Code.gs`) · **Ön yüz:** Next.js statik çıktı (SPA) + Tailwind, karanlık tema
 - Ücretli servis, sunucu veya ortam değişkeni gerekmez. Ön yüz herhangi bir ücretsiz statik barındırmada (GitHub Pages, Netlify, Vercel, Cloudflare Pages) çalışır.
-- **Demo modu:** Sunucu kurmadan denemek için giriş ekranında “Demo modunda dene”. Demo, `Code.gs` dosyasının kendisini tarayıcıda taklit bir Apps Script ortamında çalıştırır (antrenör PIN `1234`, öğrenci kodları `KAYA42`, `AYDN18`).
+- **Demo modu:** Sunucu kurmadan denemek için giriş ekranında “Demo modunda dene”. Demo, `Code.gs` dosyasının kendisini tarayıcıda taklit bir Apps Script ortamında çalıştırır (antrenör `admin` / `1234`, öğrenci kodları `KAYA42`, `AYDN18`).
 
 ## Giriş sistemi
 | Rol | Giriş | Notlar |
 |---|---|---|
-| Antrenör (Admin) | Yönetici PIN'i (varsayılan `1234`) | Başarılı girişte 30 gün geçerli oturum anahtarı verilir. 5 hatalı denemede 5 dk kilit. PIN, uygulamada **Ayarlar** sekmesinden değiştirilir. |
+| Antrenör (Admin) | Kullanıcı adı + şifre (ilk giriş `admin` / `1234`) | İlk girişte kendi kullanıcı adını ve şifreni belirlemen zorunludur. Şifre SHA-256 + tuz ile saklanır, düz metin tutulmaz. Başarılı girişte 30 gün geçerli oturum anahtarı verilir; 5 hatalı denemede 5 dk kilit. **Ayarlar → Hesap bilgileri**'nden değiştirilir (diğer cihazlardaki oturumlar kapanır). |
 | Öğrenci | Antrenörün verdiği 6 haneli erişim kodu (ör. `KAYA42`) | Şifre yok. Kod boş bırakılırsa soyadından otomatik üretilir. |
 
 Oturum bilgisi tarayıcının `localStorage` alanında saklanır.
@@ -49,17 +49,16 @@ Tarih/saat/kod sütunları düz metin biçimindedir; Sheets bunları otomatik ta
 ### 1) Google Sheets + Apps Script
 1. [sheets.new](https://sheets.new) ile boş bir E-Tablo oluştur (ör. “PT-Flow Veritabanı”).
 2. **Uzantılar → Apps Script**'i aç. `Code.gs` içeriğini tamamen sil, bu depodaki `apps-script/Code.gs` dosyasını yapıştır ve kaydet. (Dosyayı uygulamanın kurulum ekranındaki “Code.gs dosyasını indir” bağlantısından da alabilirsin.)
-3. İsteğe bağlı: dosyanın başındaki `CONFIG.DEFAULT_ADMIN_PIN` değerini değiştir.
 4. Üstteki fonksiyon listesinden `setup`'ı seç → **Çalıştır**. İzin ekranında hesabını seç → “Gelişmiş” → “(güvenli değil) sayfasına git” → **İzin ver**. Sekmeler oluşur.
 5. **Dağıt → Yeni dağıtım** → tür: **Web uygulaması**.
    - Açıklama: `PT-Flow v1`
    - **Şu kullanıcı olarak çalıştır: Ben**
-   - **Erişimi olanlar: Herkes** (öğrenciler Google hesabı olmadan bağlanabilsin diye; yetkilendirme PIN ve erişim kodlarıyla yapılır)
+   - **Erişimi olanlar: Herkes** (öğrenciler Google hesabı olmadan bağlanabilsin diye; yetkilendirme antrenör şifresi ve erişim kodlarıyla yapılır)
 6. **Dağıt**'a bas ve verilen **Web uygulaması URL'sini** (`https://script.google.com/macros/s/…/exec`) kopyala.
 7. Kontrol: URL'yi tarayıcıda açınca `{"ok":true,"data":{"app":"PT-Flow","status":"çalışıyor",…}}` görmelisin.
 
 > `Code.gs`'yi sonradan değiştirirsen: **Dağıt → Dağıtımları yönet → ✏️ Düzenle → Sürüm: Yeni sürüm → Dağıt**. Böylece URL değişmez.
-> PIN'i unutursan düzenleyicide `resetAdminPin` fonksiyonunu çalıştır.
+> Şifreni unutursan düzenleyicide `resetAdminLogin` fonksiyonunu çalıştır: giriş `admin` / `1234` olur, ilk girişte yenisini belirlersin.
 
 ### 2) Ön yüz
 ```bash
@@ -75,7 +74,7 @@ npm run build        # statik çıktı: out/
 - Telefonda tarayıcı menüsünden **Ana ekrana ekle** ile uygulama gibi kullanılır (PWA).
 
 ### 3) İlk kullanım
-1. **Antrenörüm** sekmesinden PIN ile gir → **Ayarlar**: PIN'i değiştir, haftalık müsaitliğini kaydet.
+1. **Antrenörüm** sekmesinden `admin` / `1234` ile gir → kendi kullanıcı adını ve şifreni belirle → **Ayarlar**'dan haftalık müsaitliğini kaydet.
 2. **+ Öğrenci** ile öğrenci ekle, oluşan 6 haneli kodu öğrenciye gönder (📤 Paylaş).
 3. Öğrencinin kartına dokun → **Program** ve **Beslenme** sekmelerinden planını yaz.
 4. Öğrenci kodu ile girip öğün/su/antrenman/randevu/check-in girer; sen öğrenci listesinden günlük durumu izlersin.
@@ -90,14 +89,14 @@ Yanıt: `{ "ok": true, "data": … }` veya `{ "ok": false, "error": "…" }`.
 
 | İşlem | Kimlik | Açıklama |
 |---|---|---|
-| `login` | — | `{role:"coach", pin}` → token · `{role:"student", code}` |
+| `login` | — | `{role:"coach", username, password}` → token · `{role:"student", code}` |
 | `coach.dashboard` | token | öğrenciler + bugünkü durum, randevular, müsaitlik |
 | `coach.saveStudent` / `coach.deleteStudent` | token | öğrenci ekle/güncelle/sil |
 | `coach.studentDetail` | token | program, gelişim, son 14 gün öğün ve antrenman kayıtları, randevular |
 | `coach.saveProgram` / `coach.saveNutrition` | token | haftalık program / makro hedefleri ve öğün planı |
 | `coach.saveAvailability` | token | haftalık müsait saat aralıkları |
 | `coach.setAppointment` / `coach.createAppointment` | token | durum değiştir (paket sayacı otomatik) / randevu ekle |
-| `coach.changePin` | token | yönetici PIN'i değiştir |
+| `coach.changeCredentials` | token | kullanıcı adı / şifre değiştir |
 | `student.dashboard` | code | tüm öğrenci verisi + boş randevu slotları |
 | `student.addMeal` / `student.deleteMeal` / `student.water` | code | öğün ve su |
 | `student.logExercise` | code | hareket tamamlandı + ağırlık |
@@ -114,6 +113,11 @@ Yazma işlemleri `LockService` ile sıraya alınır; aynı slota iki talep gelem
 - `components/coach/` – antrenör paneli (öğrenciler, öğrenci detayı, program düzenleyici, randevular, ayarlar)
 - `components/student/` – öğrenci paneli (bugün, beslenme, antrenman, randevu, check-in)
 - `scripts/test-backend.mjs` – backend testleri
+
+## iPhone / mobil notları
+- Ana ekrana eklenen uygulamada içerik çentik ve durum çubuğunun altına girmez (güvenli alan boşlukları).
+- iOS'ta yazı alanlarına dokununca sayfa yakınlaşmaz.
+- Ana ekran simgesi için PNG simgeler (`apple-touch-icon.png`, `icon-192.png`, `icon-512.png`) vardır.
 
 ## Sınırlamalar
 - Apps Script her istekte ~1–2 sn yanıt süresine sahiptir; uygulama su ve antrenman işaretlerinde iyimser güncelleme kullanır.

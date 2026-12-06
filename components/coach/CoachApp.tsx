@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api, getConn, resetDemo, setConn, setSession } from "@/lib/api";
 import { SHORT, WEEK, ago, longToday, nowHm, prettyDay, today } from "@/lib/date";
 import { STATUS_CLS, STATUS_LABEL, type Appointment, type Availability, type CoachDashboard, type Status } from "@/lib/types";
-import { AsyncButton, BottomNav, Empty, ErrorBox, Field, Loading, Sheet, Tabs, run, useLoad } from "../ui";
+import { AsyncButton, BottomNav, Empty, ErrorBox, Field, Loading, Sheet, Spinner, Tabs, run, toast, useLoad } from "../ui";
 import StudentDetail from "./StudentDetail";
 import StudentForm from "./StudentForm";
 
@@ -25,6 +25,23 @@ export default function CoachApp() {
   }, [reload]);
 
   const pending = data?.appointments.filter((a) => a.Durum === "Bekliyor").length ?? 0;
+  const demo = getConn()?.mode === "demo";
+
+  // İlk girişte (varsayılan admin / 1234) kendi kullanıcı adını ve şifreni belirlemen istenir
+  if (data?.credsDefault && !demo)
+    return (
+      <div className="p-4">
+        <div className="mb-4 mt-6 text-center">
+          <div className="mb-2 text-4xl">🔐</div>
+          <h1 className="text-2xl font-extrabold">Hesabını oluştur</h1>
+          <p className="mt-1 text-sm text-neutral-400">Varsayılan giriş bilgileri (admin / 1234) herkesçe bilinir. Devam etmeden önce kendi kullanıcı adını ve şifreni belirle.</p>
+        </div>
+        <AccountForm forced onDone={() => reload()} />
+        <button className="mt-4 w-full text-center text-xs text-neutral-500 underline" onClick={() => setSession(null)}>
+          Çıkış yap
+        </button>
+      </div>
+    );
 
   return (
     <div className="pb-24">
@@ -80,7 +97,11 @@ function Students({ data, onOpen, reload, goAppts }: { data: CoachDashboard; onO
         </button>
       </div>
 
-      {data.pinIsDefault && <div className="card border-amber-400/40 bg-amber-400/5 text-xs text-amber-300">⚠️ Varsayılan PIN (1234) kullanılıyor. Ayarlar sekmesinden değiştir.</div>}
+      {data.credsDefault === undefined && getConn()?.mode !== "demo" && (
+        <div className="card border-amber-400/40 bg-amber-400/5 text-xs text-amber-300">
+          ⚠️ Google Apps Script'teki <b>Code.gs eski sürüm</b>. Kullanıcı adı / şifre girişi için yeni Code.gs'yi yapıştırıp <b>Dağıt → Dağıtımları yönet → Düzenle → Yeni sürüm</b> ile güncelle.
+        </div>
+      )}
 
       <div className="mb-3 grid grid-cols-3 gap-2 text-center">
         <div className="card mb-0 p-3">
@@ -112,7 +133,15 @@ function Students({ data, onOpen, reload, goAppts }: { data: CoachDashboard; onO
       )}
 
       {data.students.length > 4 && <input className="inp mb-3" placeholder="🔍 İsim veya kod ara" value={q} onChange={(e) => setQ(e.target.value)} />}
-      {data.students.length === 0 && <Empty icon="👥" text="Henüz öğrenci yok. Sağ üstten ilk öğrencini ekle." />}
+      {data.students.length === 0 && (
+        <div className="card py-8 text-center">
+          <div className="mb-2 text-4xl">👥</div>
+          <p className="mb-4 text-sm text-neutral-400">Henüz öğrenci yok. İlk öğrencini ekleyerek başla.</p>
+          <button className="pri px-6 py-3" onClick={() => setAdding(true)}>
+            + Öğrenci ekle
+          </button>
+        </div>
+      )}
 
       {list.map((s) => {
         const d = s.durum;
@@ -141,6 +170,18 @@ function Students({ data, onOpen, reload, goAppts }: { data: CoachDashboard; onO
           </button>
         );
       })}
+
+      {data.students.length > 0 && <div className="h-16" aria-hidden />}
+      {data.students.length > 0 && (
+        <button
+          className="fixed right-4 z-20 grid h-14 w-14 place-items-center rounded-full bg-g text-3xl font-bold text-black shadow-xl shadow-black/60 active:scale-95"
+          style={{ bottom: "calc(5.25rem + env(safe-area-inset-bottom))" }}
+          onClick={() => setAdding(true)}
+          aria-label="Öğrenci ekle"
+        >
+          +
+        </button>
+      )}
 
       {adding && (
         <Sheet title="Yeni öğrenci" onClose={() => setAdding(false)}>
@@ -242,8 +283,8 @@ let sk = 0;
 
 function Settings({ data, onAvail }: { data: CoachDashboard; onAvail: (a: Availability[]) => void }) {
   const [slots, setSlots] = useState<Slot[]>(() => data.availability.map((a) => ({ ...a, key: ++sk })));
-  const [pin, setPin] = useState({ oldPin: "", newPin: "" });
   const conn = getConn();
+  const demo = conn?.mode === "demo";
   const byDay = useMemo(() => WEEK.map((g) => [g, slots.filter((s) => s.Gun === g)] as const), [slots]);
   const patch = (key: number, p: Partial<Slot>) => setSlots(slots.map((s) => (s.key === key ? { ...s, ...p } : s)));
 
@@ -307,23 +348,11 @@ function Settings({ data, onAvail }: { data: CoachDashboard; onAvail: (a: Availa
       </div>
 
       <div className="card">
-        <b className="mb-3 block">🔐 Yönetici PIN değiştir</b>
-        <div className="grid grid-cols-2 gap-2">
-          <Field label="Mevcut PIN">
-            <input className="inp" type="password" inputMode="numeric" value={pin.oldPin} onChange={(e) => setPin({ ...pin, oldPin: e.target.value })} />
-          </Field>
-          <Field label="Yeni PIN (4-8 rakam)">
-            <input className="inp" type="password" inputMode="numeric" value={pin.newPin} onChange={(e) => setPin({ ...pin, newPin: e.target.value })} />
-          </Field>
-        </div>
-        <AsyncButton
-          className="btn w-full"
-          onClick={async () => {
-            if (await run(() => api("coach.changePin", pin), "PIN değiştirildi")) setPin({ oldPin: "", newPin: "" });
-          }}
-        >
-          PIN'i değiştir
-        </AsyncButton>
+        <b className="mb-1 block">🔐 Hesap bilgileri</b>
+        <p className="mb-3 text-xs text-neutral-400">
+          Kullanıcı adın: <b className="text-neutral-200">{data.username ?? "—"}</b>. Değiştirdiğinde diğer cihazlardaki antrenör oturumları kapanır.
+        </p>
+        {demo ? <p className="text-xs text-neutral-500">Demo modunda hesap değiştirilemez.</p> : <AccountForm initialUser={data.username} onDone={() => {}} />}
       </div>
 
       <div className="card text-sm">
@@ -354,5 +383,64 @@ function Settings({ data, onAvail }: { data: CoachDashboard; onAvail: (a: Availa
         </div>
       </div>
     </>
+  );
+}
+
+/** Kullanıcı adı / şifre belirleme formu (ilk kurulum ve Ayarlar) */
+function AccountForm({ forced, initialUser, onDone }: { forced?: boolean; initialUser?: string; onDone: () => void }) {
+  const [f, setF] = useState({ currentPassword: forced ? "1234" : "", newUsername: forced ? "" : initialUser ?? "", newPassword: "", repeat: "" });
+  const [show, setShow] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const type = show ? "text" : "password";
+  async function save() {
+    if (busy) return;
+    if (f.newUsername.trim().length < 3) return toast("Kullanıcı adı en az 3 karakter olmalı.", true);
+    if (f.newPassword.length < 6) return toast("Şifre en az 6 karakter olmalı.", true);
+    if (f.newPassword !== f.repeat) return toast("Şifreler aynı değil.", true);
+    setBusy(true);
+    const r = await run(() => api<{ username: string }>("coach.changeCredentials", { currentPassword: f.currentPassword, newUsername: f.newUsername.trim(), newPassword: f.newPassword }), "Hesap bilgileri kaydedildi ✓");
+    setBusy(false);
+    if (r) {
+      setF({ currentPassword: "", newUsername: r.username, newPassword: "", repeat: "" });
+      onDone();
+    }
+  }
+  return (
+    <form
+      className={forced ? "card" : ""}
+      onSubmit={(e) => {
+        e.preventDefault();
+        save();
+      }}
+    >
+      <Field label={forced ? "Şu anki şifre (az önce girdiğin)" : "Mevcut şifre"}>
+        <input className="inp" type={type} autoComplete="current-password" value={f.currentPassword} onChange={(e) => setF({ ...f, currentPassword: e.target.value })} />
+      </Field>
+      <Field label="Kullanıcı adı" hint="Harf, rakam, nokta, tire. Boşluk yok. Girişte büyük/küçük harf fark etmez.">
+        <input
+          className="inp"
+          name="username"
+          autoComplete="username"
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          placeholder="ör. omerhoca"
+          value={f.newUsername}
+          onChange={(e) => setF({ ...f, newUsername: e.target.value.replace(/\s/g, "") })}
+        />
+      </Field>
+      <Field label="Yeni şifre (en az 6 karakter)">
+        <input className="inp" type={type} name="new-password" autoComplete="new-password" value={f.newPassword} onChange={(e) => setF({ ...f, newPassword: e.target.value })} />
+      </Field>
+      <Field label="Yeni şifre (tekrar)">
+        <input className="inp" type={type} autoComplete="new-password" value={f.repeat} onChange={(e) => setF({ ...f, repeat: e.target.value })} />
+      </Field>
+      <label className="mb-3 flex items-center gap-2 text-sm text-neutral-400">
+        <input type="checkbox" checked={show} onChange={(e) => setShow(e.target.checked)} /> Şifreleri göster
+      </label>
+      <button className="pri w-full py-3" disabled={busy}>
+        {busy ? <Spinner /> : forced ? "Kaydet ve devam et" : "Hesap bilgilerini kaydet"}
+      </button>
+    </form>
   );
 }

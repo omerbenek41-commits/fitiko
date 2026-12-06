@@ -133,7 +133,7 @@ export default function ProgramEditor({ studentId, program, logs, onSaved }: { s
         + {day} için hareket ekle
       </button>
 
-      <div className={`sticky bottom-20 z-10 transition ${dirty ? "" : "pointer-events-none opacity-0"}`}>
+      <div style={{ bottom: "calc(5.5rem + env(safe-area-inset-bottom))" }} className={`sticky z-10 transition ${dirty ? "" : "pointer-events-none opacity-0"}`}>
         <AsyncButton className="pri w-full py-3 shadow-xl shadow-black" onClick={save}>
           💾 Programı kaydet
         </AsyncButton>

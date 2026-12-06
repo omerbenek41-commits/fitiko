@@ -135,7 +135,7 @@ function RestTimer({ timer, onClose }: { timer: { end: number; total: number }; 
     }
   }, [left, onClose]);
   return (
-    <div className="fixed inset-x-0 bottom-20 z-20 mx-auto max-w-2xl px-4">
+    <div style={{ bottom: "calc(5.5rem + env(safe-area-inset-bottom))" }} className="fixed inset-x-0 z-20 mx-auto max-w-2xl px-4">
       <div className="flex items-center gap-3 rounded-2xl border border-neutral-700 bg-neutral-900 p-3 shadow-2xl">
         <div className="text-2xl">{left ? "⏱" : "🔔"}</div>
         <div className="flex-1">

@@ -15,7 +15,7 @@ export default function StudentDetail({ id, onBack, onChanged }: { id: string; o
   const [edit, setEdit] = useState(false);
 
   const header = (
-    <div className="sticky top-0 z-10 -mx-4 mb-3 flex items-center gap-3 bg-[#0d0f0e]/95 px-4 py-3 backdrop-blur">
+    <div style={{ top: "env(safe-area-inset-top)" }} className="sticky z-10 -mx-4 mb-3 flex items-center gap-3 bg-[#0d0f0e]/95 px-4 py-3 backdrop-blur">
       <button className="grid h-9 w-9 place-items-center rounded-full bg-neutral-800" onClick={onBack} aria-label="Geri">
         ←
       </button>
