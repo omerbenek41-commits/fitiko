@@ -183,6 +183,20 @@ for (let i = 0; i < 1100; i++) {
 assert.ok(rt.state.max.OgunKayitlari > 1000);
 assert.equal(stu("KAYA42", "student.dashboard", {}).data.meals.filter((m) => m.OgunTipi === "Su").length, 1102);
 
+// Öğün fotoğrafı (Drive olmayan ortamda küçük resim doğrudan saklanır), fotoğraflı/açıklamasız öğün
+const img = "data:image/jpeg;base64," + "A".repeat(400);
+let pm = stu("AYDN18", "student.addMeal", { Tarih: today, OgunTipi: "Akşam", Aciklama: "", Kalori: 450, Protein: 30, Foto: img });
+assert.ok(pm.ok, pm.error);
+assert.equal(pm.data.Foto, img);
+assert.equal(pm.data.Aciklama, "Fotoğraflı öğün");
+assert.equal(stu("AYDN18", "student.addMeal", { Tarih: today, OgunTipi: "Akşam", Foto: "javascript:alert(1)" }).ok, false);
+assert.equal(stu("AYDN18", "student.addMeal", { Tarih: today, OgunTipi: "Akşam", Aciklama: "" }).ok, false);
+const sd2 = stu("AYDN18", "student.dashboard", {}).data;
+assert.ok(sd2.meals.some((m) => m.Foto === img));
+assert.ok(sd2.recent[today] && sd2.recent[today].kcal >= 450, "son günler özeti");
+assert.equal(Object.keys(sd2.recent).length, 14);
+assert.ok(stu("AYDN18", "student.deleteMeal", { id: pm.data.KayitID }).ok);
+
 // Sekmeler
 assert.deepEqual(Object.keys(rt.state.sheets).sort(), ["AntrenmanKayitlari", "AntrenmanProgramlari", "GelisimLog", "Musaitlik", "Ogrenciler", "OgunKayitlari", "Randevular"]);
 console.log("Tüm backend testleri geçti ✔");

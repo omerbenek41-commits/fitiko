@@ -18,14 +18,14 @@ const CONFIG = {
   MAX_LOGIN_FAILS: 5,        // Bu kadar hatalı girişten sonra 5 dk kilit
 };
 
-const SCHEMA_VERSION = '1';
+const SCHEMA_VERSION = '2';
 
 /** Sekmeler ve sütunlar. Var olan bir sekmede eksik sütunlar sağa eklenir, mevcut veri korunur. */
 const SCHEMA = {
   Ogrenciler: ['ID', 'AdSoyad', 'ErisimKodu', 'Hedef', 'BaslangicKilo', 'GuncelKilo', 'KalanDers', 'HedefKalori', 'HedefProtein',
     'HedefKarbonhidrat', 'HedefYag', 'Yas', 'Boy', 'ToplamDers', 'OgunPlani', 'KayitTarihi'],
   AntrenmanProgramlari: ['OgrenciID', 'Gun', 'HareketAdi', 'SetTekrar', 'Not', 'ID', 'Sira', 'Set', 'Tekrar', 'Dinlenme'],
-  OgunKayitlari: ['Tarih', 'OgrenciID', 'OgunTipi', 'Aciklama', 'Kalori', 'Protein', 'SuLitre', 'KayitID', 'Zaman'],
+  OgunKayitlari: ['Tarih', 'OgrenciID', 'OgunTipi', 'Aciklama', 'Kalori', 'Protein', 'SuLitre', 'KayitID', 'Zaman', 'Foto'],
   Randevular: ['RandevuID', 'OgrenciID', 'Tarih', 'Saat', 'Durum', 'Not', 'DersDusuldu', 'OlusturmaZamani'],
   GelisimLog: ['Tarih', 'OgrenciID', 'Kilo', 'BelOlcusu', 'EnerjiPuani', 'Not', 'ID', 'UykuPuani', 'GogusOlcusu', 'KolOlcusu', 'KalcaOlcusu'],
   AntrenmanKayitlari: ['Tarih', 'OgrenciID', 'HareketID', 'HareketAdi', 'Tamamlandi', 'Agirlik', 'Zaman'],
@@ -68,6 +68,7 @@ function doPost(e) {
 /** Apps Script düzenleyicisinden elle çalıştırılabilir: sekmeleri oluşturur. */
 function setup() {
   ensureSetup_(true);
+  try { photoFolder_(); } catch (e) { /* Drive izni verilmediyse fotoğraf yükleme kapalı kalır */ }
   const c = adminCreds_();
   return 'Kurulum tamam. Antrenör kullanıcı adı: ' + c.user + (c.isDefault ? ' / şifre: ' + CONFIG.DEFAULT_ADMIN_PASSWORD : '');
 }
@@ -759,6 +760,7 @@ function coachCreateAppointment_(d) {
   const st = table_('Ogrenciler').rows.find((r) => r.ID === d.studentId);
   if (!st) fail_('Öğrenci bulunamadı.');
   if (!isYmd_(d.Tarih) || !isHm_(d.Saat)) fail_('Tarih ve saat seçin.');
+  if (d.Tarih < addDays_(today_(), -30)) fail_('Bu kadar eski bir tarihe randevu eklenemez.');
   const clash = table_('Randevular').rows.some((r) => r.Tarih === d.Tarih && r.Saat === d.Saat && (r.Durum === 'Onayli' || r.Durum === 'Bekliyor'));
   if (clash) fail_('Bu saatte başka bir aktif randevu var.');
   const o = { RandevuID: id_('r'), OgrenciID: st.ID, Tarih: d.Tarih, Saat: d.Saat, Durum: 'Onayli', Not: String(d.Not || '').slice(0, 200), DersDusuldu: 0, OlusturmaZamani: stamp_() };
@@ -785,18 +787,21 @@ function studentDashboard_(d, ctx) {
     appointments: mine('Randevular').map(clean_).sort((a, b) => (a.Tarih + a.Saat).localeCompare(b.Tarih + b.Saat)),
     freeSlots: freeSlots_(),
     progress: progress,
+    lastLogs: lastLogs_(st.ID, date),
+    recent: recentDays_(st.ID, today, 14),
     thisWeekCheckin: progress.filter((p) => p.Tarih >= ws && p.Tarih <= addDays_(ws, 6)).pop() || null,
   };
 }
 
 function studentAddMeal_(d, ctx) {
   if (MEALS.indexOf(d.OgunTipi) === -1) fail_('Öğün tipi seçin.');
-  const desc = String(d.Aciklama || '').trim();
-  if (!desc) fail_('Ne yediğini yaz.');
+  const desc = String(d.Aciklama || '').trim() || (d.Foto ? 'Fotoğraflı öğün' : '');
+  if (!desc) fail_('Ne yediğini yaz veya fotoğraf ekle.');
+  const foto = d.Foto ? savePhoto_(d.Foto, ctx.student) : '';
   const o = {
     KayitID: id_('m'), Tarih: isYmd_(d.Tarih) ? d.Tarih : today_(), OgrenciID: ctx.student.ID, OgunTipi: d.OgunTipi,
     Aciklama: desc.slice(0, 200), Kalori: Math.round(num_(d.Kalori, 0, 5000, 0)), Protein: Math.round(num_(d.Protein, 0, 500, 0) * 10) / 10,
-    SuLitre: 0, Zaman: stamp_(),
+    SuLitre: 0, Zaman: stamp_(), Foto: foto,
   };
   insert_('OgunKayitlari', [o]);
   return o;
@@ -805,6 +810,7 @@ function studentAddMeal_(d, ctx) {
 function studentDeleteMeal_(d, ctx) {
   const r = table_('OgunKayitlari').rows.find((m) => m.KayitID === d.id && m.OgrenciID === ctx.student.ID);
   if (!r) fail_('Kayıt bulunamadı.');
+  if (r.Foto) trashPhoto_(r.Foto);
   delete_('OgunKayitlari', [r]);
   return true;
 }
@@ -832,7 +838,7 @@ function studentLogExercise_(d, ctx) {
   const o = existing || { Tarih: date, OgrenciID: st.ID, HareketID: item.ID };
   o.HareketAdi = item.HareketAdi;
   o.Tamamlandi = d.Tamamlandi ? 1 : 0;
-  o.Agirlik = String(d.Agirlik || '').slice(0, 80);
+  o.Agirlik = String(d.Agirlik || '').slice(0, 400);
   o.Zaman = stamp_();
   if (existing) update_('AntrenmanKayitlari', o); else insert_('AntrenmanKayitlari', [o]);
   return clean_(o);
@@ -901,4 +907,75 @@ function studentCheckin_(d, ctx) {
   st.GuncelKilo = latest ? latest.Kilo : kilo;
   update_('Ogrenciler', st);
   return clean_(o);
+}
+
+/* ============================================================
+ * Takip yardımcıları ve öğün fotoğrafları
+ * ============================================================ */
+
+/** Her hareketin, verilen günden önceki son kaydı (öğrenci "geçen sefer"i görsün) */
+function lastLogs_(studentId, date) {
+  const out = {};
+  table_('AntrenmanKayitlari').rows.forEach((r) => {
+    if (r.OgrenciID !== studentId || r.Tarih >= date || !r.Agirlik) return;
+    const cur = out[r.HareketID];
+    if (!cur || r.Tarih > cur.Tarih) out[r.HareketID] = { Tarih: r.Tarih, Agirlik: r.Agirlik };
+  });
+  return out;
+}
+
+/** Son n günün özeti: kalori, su, tamamlanan hareket sayısı (haftalık şerit ve gün seçici için) */
+function recentDays_(studentId, today, n) {
+  const from = addDays_(today, -(n - 1));
+  const out = {};
+  for (let i = 0; i < n; i++) out[addDays_(from, i)] = { kcal: 0, meals: 0, water: 0, done: 0 };
+  table_('OgunKayitlari').rows.forEach((r) => {
+    const o = r.OgrenciID === studentId && out[r.Tarih];
+    if (!o) return;
+    if (r.OgunTipi === 'Su') o.water += r.SuLitre;
+    else { o.kcal += r.Kalori; o.meals += 1; }
+  });
+  table_('AntrenmanKayitlari').rows.forEach((r) => {
+    const o = r.OgrenciID === studentId && r.Tamamlandi && out[r.Tarih];
+    if (o) o.done += 1;
+  });
+  Object.keys(out).forEach((k) => { out[k].water = Math.max(0, Math.round(out[k].water * 100) / 100); });
+  return out;
+}
+
+function photoFolder_() {
+  const id = prop_('PHOTO_FOLDER');
+  if (id) {
+    try { return DriveApp.getFolderById(id); } catch (e) { /* silinmiş: yenisi oluşturulur */ }
+  }
+  const f = DriveApp.createFolder('Fitiko Öğün Fotoğrafları');
+  setProp_('PHOTO_FOLDER', f.getId());
+  return f;
+}
+
+/** data:image/...;base64 -> Drive'a kaydeder, herkese açık küçük resim adresini döner.
+ *  Drive olmayan ortamda (demo/test) küçük resim doğrudan saklanır. */
+function savePhoto_(dataUrl, st) {
+  const m = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(dataUrl || ''));
+  if (!m) fail_('Fotoğraf okunamadı. Tekrar dene.');
+  if (m[2].length > 2000000) fail_('Fotoğraf çok büyük.');
+  if (typeof DriveApp === 'undefined') {
+    if (m[2].length > 120000) fail_('Fotoğraf çok büyük.');
+    return dataUrl;
+  }
+  let file;
+  try {
+    const blob = Utilities.newBlob(Utilities.base64Decode(m[2]), 'image/' + m[1], st.ID + '_' + today_() + '_' + id_('') + '.' + (m[1] === 'jpeg' ? 'jpg' : m[1]));
+    file = photoFolder_().createFile(blob);
+  } catch (e) {
+    fail_('Fotoğraf yüklenemedi. Antrenörün Apps Script\'te "setup" fonksiyonunu çalıştırıp Drive iznini vermeli.');
+  }
+  try { file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (e) { /* alan adı kısıtlaması */ }
+  return 'https://drive.google.com/thumbnail?id=' + file.getId() + '&sz=w1200';
+}
+
+function trashPhoto_(url) {
+  const m = /[?&]id=([\w-]+)/.exec(String(url));
+  if (!m || typeof DriveApp === 'undefined') return;
+  try { DriveApp.getFileById(m[1]).setTrashed(true); } catch (e) { /* önemsiz */ }
 }

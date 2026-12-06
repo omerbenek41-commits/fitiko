@@ -25,7 +25,7 @@ export type StudentStatus = { planCount: number; doneCount: number; mealCount: n
 export type StudentRow = Student & { durum: StudentStatus };
 
 export type ProgramItem = { ID?: string; OgrenciID?: string; Gun: string; Sira?: number; HareketAdi: string; Set: number; Tekrar: string; Dinlenme: number; Not: string };
-export type Meal = { KayitID: string; Tarih: string; OgrenciID: string; OgunTipi: string; Aciklama: string; Kalori: number; Protein: number; SuLitre: number; Zaman: string };
+export type Meal = { KayitID: string; Tarih: string; OgrenciID: string; OgunTipi: string; Aciklama: string; Kalori: number; Protein: number; SuLitre: number; Zaman: string; Foto?: string };
 export type WorkoutLog = { Tarih: string; OgrenciID: string; HareketID: string; HareketAdi: string; Tamamlandi: number; Agirlik: string; Zaman: string };
 export type Appointment = { RandevuID: string; OgrenciID: string; Tarih: string; Saat: string; Durum: Status; Not: string; DersDusuldu: number; AdSoyad?: string };
 export type Checkin = { ID: string; Tarih: string; OgrenciID: string; Kilo: number; BelOlcusu: number; GogusOlcusu: number; KolOlcusu: number; KalcaOlcusu: number; UykuPuani: number; EnerjiPuani: number; Not: string };
@@ -43,7 +43,12 @@ export type StudentDashboard = {
   freeSlots: Record<string, string[]>;
   progress: Checkin[];
   thisWeekCheckin: Checkin | null;
+  /** Her hareketin bugünden önceki son kaydı */
+  lastLogs?: Record<string, { Tarih: string; Agirlik: string }>;
+  /** Son 14 günün özeti */
+  recent?: Record<string, DaySummary>;
 };
+export type DaySummary = { kcal: number; meals: number; water: number; done: number };
 
 export type Session = { role: "coach"; token: string; name: string } | { role: "student"; code: string; name: string; id: string };
 

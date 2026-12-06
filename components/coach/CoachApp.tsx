@@ -6,6 +6,9 @@ import { STATUS_CLS, STATUS_LABEL, type Appointment, type Availability, type Coa
 import { AsyncButton, BottomNav, Empty, ErrorBox, Field, Loading, Sheet, Spinner, Tabs, run, toast, useCached } from "../ui";
 import StudentDetail from "./StudentDetail";
 import StudentForm from "./StudentForm";
+import NewAppointment, { initials } from "./NewAppointment";
+import { MonthCalendar, type Dot } from "../Calendar";
+import { ICalendar, IPlus, ISettings, IUsers } from "../icons";
 
 type Tab = "students" | "appts" | "settings";
 
@@ -46,7 +49,7 @@ export default function CoachApp() {
   return (
     <div className="pb-24">
       {open ? (
-        <StudentDetail id={open} onBack={() => setOpen(null)} onChanged={() => reload(true)} />
+        <StudentDetail id={open} onBack={() => setOpen(null)} onChanged={() => reload(true)} allAppointments={data?.appointments ?? []} availability={data?.availability ?? []} />
       ) : loading && !data ? (
         <Loading />
       ) : !data ? (
@@ -56,7 +59,7 @@ export default function CoachApp() {
       ) : (
         <div className="p-4">
           {tab === "students" && <Students data={data} onOpen={setOpen} reload={() => reload(true)} goAppts={() => setTab("appts")} />}
-          {tab === "appts" && <Appointments list={data.appointments} reload={() => reload(true)} onUpdate={(appointments) => setData({ ...data, appointments })} />}
+          {tab === "appts" && <Appointments data={data} reload={() => reload(true)} onUpdate={(appointments) => setData({ ...data, appointments })} />}
           {tab === "settings" && <Settings data={data} onAvail={(availability) => setData({ ...data, availability })} />}
         </div>
       )}
@@ -67,9 +70,9 @@ export default function CoachApp() {
           setTab(t);
         }}
         items={[
-          ["students", "👥", "Öğrenciler"],
-          ["appts", "📅", "Randevular", pending],
-          ["settings", "⚙️", "Ayarlar"],
+          ["students", <IUsers key="s" />, "Öğrenciler"],
+          ["appts", <ICalendar key="a" />, "Randevular", pending],
+          ["settings", <ISettings key="t" />, "Ayarlar"],
         ]}
       />
     </div>
@@ -87,13 +90,13 @@ function Students({ data, onOpen, reload, goAppts }: { data: CoachDashboard; onO
 
   return (
     <>
-      <div className="mb-4 flex items-end justify-between">
+      <div className="mb-4 flex items-center justify-between gap-3">
         <div>
-          <div className="text-xs text-neutral-400">{longToday()}</div>
-          <h1 className="text-2xl font-extrabold">Merhaba Hocam 👋</h1>
+          <div className="text-[13px] font-semibold uppercase tracking-wide text-neutral-500">{longToday()}</div>
+          <h1 className="h-title">Merhaba Hocam 👋</h1>
         </div>
-        <button className="pri" onClick={() => setAdding(true)}>
-          + Öğrenci
+        <button className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-g text-black active:scale-90" onClick={() => setAdding(true)} aria-label="Öğrenci ekle">
+          <IPlus />
         </button>
       </div>
 
@@ -144,8 +147,9 @@ function Students({ data, onOpen, reload, goAppts }: { data: CoachDashboard; onO
         const allDone = !restDay && d.doneCount >= d.planCount;
         return (
           <button key={s.ID} className="card block w-full text-left transition active:scale-[.99]" onClick={() => onOpen(s.ID)}>
-            <div className="mb-2 flex items-start justify-between gap-2">
-              <div className="min-w-0">
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-neutral-800 text-sm font-black text-g">{initials(s.AdSoyad)}</span>
+              <div className="min-w-0 flex-1">
                 <b className="block truncate">{s.AdSoyad}</b>
                 <div className="text-xs text-neutral-400">
                   {s.Hedef} · <span className="font-mono">{s.ErisimKodu}</span> · son aktivite {ago(d.lastActivity)}
@@ -166,18 +170,6 @@ function Students({ data, onOpen, reload, goAppts }: { data: CoachDashboard; onO
         );
       })}
 
-      {data.students.length > 0 && <div className="h-16" aria-hidden />}
-      {data.students.length > 0 && (
-        <button
-          className="fixed right-4 z-20 grid h-14 w-14 place-items-center rounded-full bg-g text-3xl font-bold text-black shadow-xl shadow-black/60 active:scale-95"
-          style={{ bottom: "calc(5.25rem + env(safe-area-inset-bottom))" }}
-          onClick={() => setAdding(true)}
-          aria-label="Öğrenci ekle"
-        >
-          +
-        </button>
-      )}
-
       {adding && (
         <Sheet title="Yeni öğrenci" onClose={() => setAdding(false)}>
           <StudentForm
@@ -192,16 +184,20 @@ function Students({ data, onOpen, reload, goAppts }: { data: CoachDashboard; onO
   );
 }
 
-function Appointments({ list, reload, onUpdate }: { list: Appointment[]; reload: () => void; onUpdate: (l: Appointment[]) => void }) {
+const MON = ["Oca", "Şub", "Mar", "Nis", "May", "Haz", "Tem", "Ağu", "Eyl", "Eki", "Kas", "Ara"];
+
+function Appointments({ data, reload, onUpdate }: { data: CoachDashboard; reload: () => void; onUpdate: (l: Appointment[]) => void }) {
+  const list = data.appointments;
   const t = today(), now = nowHm();
   const isPast = (a: Appointment) => a.Tarih < t || (a.Tarih === t && a.Saat < now);
   const groups = {
     pending: list.filter((a) => a.Durum === "Bekliyor"),
-    upcoming: list.filter((a) => a.Durum === "Onayli" && !isPast(a)),
     todo: list.filter((a) => a.Durum === "Onayli" && isPast(a)),
     history: list.filter((a) => a.Durum === "Tamamlandi" || a.Durum === "Iptal").reverse(),
   };
-  const [seg, setSeg] = useState<keyof typeof groups>(groups.pending.length ? "pending" : groups.todo.length ? "todo" : "upcoming");
+  const [seg, setSeg] = useState<"calendar" | keyof typeof groups>(groups.pending.length ? "pending" : "calendar");
+  const [day, setDay] = useState(t);
+  const [adding, setAdding] = useState(false);
 
   async function set(a: Appointment, status: Status, msg: string) {
     if (status === "Iptal" && !confirm(`${a.AdSoyad} – ${prettyDay(a.Tarih)} ${a.Saat} randevusu iptal edilsin mi?`)) return;
@@ -211,64 +207,157 @@ function Appointments({ list, reload, onUpdate }: { list: Appointment[]; reload:
     reload();
   }
 
-  const shown = groups[seg];
+  const dayList = list.filter((a) => a.Tarih === day && a.Durum !== "Iptal").sort((x, y) => x.Saat.localeCompare(y.Saat));
+  const cancelled = list.filter((a) => a.Tarih === day && a.Durum === "Iptal").length;
+  const shown = seg === "calendar" ? [] : groups[seg];
+
   return (
     <>
-      <h1 className="mb-3 text-2xl font-extrabold">Randevular</h1>
-      <Tabs<keyof typeof groups>
+      <div className="mb-3 flex items-center justify-between">
+        <h1 className="h-title">Randevular</h1>
+        <button className="grid h-10 w-10 place-items-center rounded-full bg-g text-black active:scale-90" onClick={() => setAdding(true)} aria-label="Randevu ekle">
+          <IPlus />
+        </button>
+      </div>
+      <Tabs<"calendar" | keyof typeof groups>
         value={seg}
         onChange={setSeg}
         items={[
+          ["calendar", "Takvim"],
           ["pending", `Talepler${groups.pending.length ? ` (${groups.pending.length})` : ""}`],
           ["todo", `İşaretle${groups.todo.length ? ` (${groups.todo.length})` : ""}`],
-          ["upcoming", "Yaklaşan"],
           ["history", "Geçmiş"],
         ]}
       />
-      {seg === "todo" && shown.length > 0 && <p className="mb-2 text-xs text-neutral-400">Saati geçmiş onaylı dersler. Yapıldıysa “Tamamlandı” işaretle; paketten 1 ders otomatik düşer.</p>}
-      {shown.length === 0 && <Empty icon="📭" text={{ pending: "Bekleyen talep yok.", todo: "İşaretlenecek ders yok.", upcoming: "Yaklaşan onaylı ders yok.", history: "Geçmiş kayıt yok." }[seg]} />}
-      {shown.map((a) => (
-        <div key={a.RandevuID} className="card p-3">
-          <div className="mb-2 flex items-start justify-between">
-            <div>
-              <b>{a.AdSoyad}</b>
-              <div className="text-sm text-neutral-300">
-                {prettyDay(a.Tarih)} · <b className="font-mono">{a.Saat}</b>
-              </div>
-              {a.Not && <div className="mt-1 text-xs italic text-neutral-500">“{a.Not}”</div>}
+
+      {seg === "calendar" ? (
+        <>
+          <div className="card">
+            <MonthCalendar
+              value={day}
+              onChange={setDay}
+              dots={(d) => {
+                const l = list.filter((a) => a.Tarih === d);
+                const out: Dot[] = [];
+                if (l.some((a) => a.Durum === "Bekliyor")) out.push("o");
+                if (l.some((a) => a.Durum === "Onayli")) out.push("g");
+                if (l.some((a) => a.Durum === "Tamamlandi")) out.push("s");
+                return out;
+              }}
+            />
+            <div className="mt-2 flex justify-center gap-4 text-[11px] text-neutral-500">
+              <span><i className="mr-1 inline-block h-1.5 w-1.5 rounded-full bg-o align-middle" />talep</span>
+              <span><i className="mr-1 inline-block h-1.5 w-1.5 rounded-full bg-g align-middle" />onaylı</span>
+              <span><i className="mr-1 inline-block h-1.5 w-1.5 rounded-full bg-sky-400 align-middle" />tamamlandı</span>
             </div>
-            <span className={`rounded-full px-2 py-0.5 text-xs ${STATUS_CLS[a.Durum]}`}>{STATUS_LABEL[a.Durum]}</span>
           </div>
-          <div className="flex gap-2">
-            {a.Durum === "Bekliyor" && (
-              <>
-                <AsyncButton className="pri flex-1 text-sm" onClick={() => set(a, "Onayli", "Onaylandı")}>
-                  ✓ Onayla
-                </AsyncButton>
-                <AsyncButton className="btn flex-1 text-sm text-red-400" onClick={() => set(a, "Iptal", "Reddedildi")}>
-                  Reddet
-                </AsyncButton>
-              </>
-            )}
-            {a.Durum === "Onayli" && (
-              <>
-                <AsyncButton className="pri flex-1 text-sm" onClick={() => set(a, "Tamamlandi", "Ders tamamlandı, paketten düşüldü")}>
-                  ✓ Tamamlandı
-                </AsyncButton>
-                <AsyncButton className="btn text-sm text-red-400" onClick={() => set(a, "Iptal", "İptal edildi")}>
-                  İptal
-                </AsyncButton>
-              </>
-            )}
-            {a.Durum === "Tamamlandi" && (
-              <AsyncButton className="btn text-xs" onClick={() => set(a, "Onayli", "Geri alındı, ders iade edildi")}>
-                ↺ Geri al
-              </AsyncButton>
-            )}
+          <div className="mb-2 mt-4 flex items-center justify-between px-1">
+            <b className="text-lg">{prettyDay(day)}</b>
+            <button className="flex items-center gap-1 rounded-full bg-g/15 px-3 py-1.5 text-sm font-semibold text-g active:scale-95" onClick={() => setAdding(true)}>
+              <IPlus size={16} /> Ekle
+            </button>
           </div>
-        </div>
-      ))}
+          {dayList.length === 0 ? (
+            <div className="card py-6 text-center text-sm text-neutral-500">
+              Bu gün ders yok.
+              <button className="mt-3 block w-full text-g" onClick={() => setAdding(true)}>
+                + {prettyDay(day)} için randevu ekle
+              </button>
+            </div>
+          ) : (
+            <div className="relative space-y-2 pl-[4.75rem]">
+              <div className="absolute bottom-2 left-[3.86rem] top-2 w-px bg-neutral-800" />
+              {dayList.map((a) => (
+                <div key={a.RandevuID} className="relative">
+                  <div className="absolute -left-[4.75rem] top-3 w-[3.1rem] text-right text-sm font-bold tabular-nums">{a.Saat}</div>
+                  <span className={`absolute -left-[1.2rem] top-[1.1rem] h-2.5 w-2.5 rounded-full ring-4 ring-[#0d0f0e] ${a.Durum === "Bekliyor" ? "bg-o" : a.Durum === "Onayli" ? "bg-g" : "bg-sky-400"}`} />
+                  <ApptCard a={a} set={set} compact />
+                </div>
+              ))}
+            </div>
+          )}
+          {cancelled > 0 && <p className="mt-2 text-center text-xs text-neutral-600">{cancelled} iptal edilmiş randevu gizlendi</p>}
+        </>
+      ) : (
+        <>
+          {seg === "todo" && shown.length > 0 && <p className="mb-2 text-xs text-neutral-400">Saati geçmiş onaylı dersler. Yapıldıysa “Tamamlandı” işaretle; paketten 1 ders otomatik düşer.</p>}
+          {shown.length === 0 && <Empty icon="📭" text={{ pending: "Bekleyen talep yok.", todo: "İşaretlenecek ders yok.", history: "Geçmiş kayıt yok." }[seg]} />}
+          {shown.map((a) => (
+            <ApptCard key={a.RandevuID} a={a} set={set} />
+          ))}
+        </>
+      )}
+
+      {adding && (
+        <Sheet title="Yeni randevu" onClose={() => setAdding(false)}>
+          <NewAppointment
+            students={data.students}
+            initialDate={seg === "calendar" ? day : t}
+            appointments={list}
+            availability={data.availability}
+            onCreated={(a) => {
+              onUpdate([...list, a]);
+              setAdding(false);
+              setDay(a.Tarih);
+              setSeg("calendar");
+              reload();
+            }}
+          />
+        </Sheet>
+      )}
     </>
+  );
+}
+
+function ApptCard({ a, set, compact }: { a: Appointment; set: (a: Appointment, s: Status, msg: string) => Promise<void>; compact?: boolean }) {
+  return (
+    <div className="card mb-0 p-3 [&+&]:mt-2">
+      <div className="mb-2 flex items-start gap-3">
+        {!compact && (
+          <div className="w-12 shrink-0 overflow-hidden rounded-xl bg-neutral-800 text-center">
+            <div className="bg-o py-0.5 text-[9px] font-bold uppercase text-black">{MON[Number(a.Tarih.slice(5, 7)) - 1]}</div>
+            <div className="py-0.5 text-lg font-black">{Number(a.Tarih.slice(8))}</div>
+          </div>
+        )}
+        <div className="min-w-0 flex-1">
+          <b className="block truncate">{a.AdSoyad}</b>
+          {!compact && (
+            <div className="text-sm text-neutral-400">
+              {prettyDay(a.Tarih)} · <b className="tabular-nums text-neutral-200">{a.Saat}</b>
+            </div>
+          )}
+          {a.Not && <div className="mt-0.5 truncate text-xs italic text-neutral-500">“{a.Not}”</div>}
+        </div>
+        <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs ${STATUS_CLS[a.Durum]}`}>{STATUS_LABEL[a.Durum]}</span>
+      </div>
+      <div className="flex gap-2">
+        {a.Durum === "Bekliyor" && (
+          <>
+            <AsyncButton className="pri flex-1 text-sm" onClick={() => set(a, "Onayli", "Onaylandı")}>
+              ✓ Onayla
+            </AsyncButton>
+            <AsyncButton className="btn flex-1 text-sm text-red-400" onClick={() => set(a, "Iptal", "Reddedildi")}>
+              Reddet
+            </AsyncButton>
+          </>
+        )}
+        {a.Durum === "Onayli" && (
+          <>
+            <AsyncButton className="pri flex-1 text-sm" onClick={() => set(a, "Tamamlandi", "Ders tamamlandı, paketten düşüldü")}>
+              ✓ Tamamlandı
+            </AsyncButton>
+            <AsyncButton className="btn text-sm text-red-400" onClick={() => set(a, "Iptal", "İptal edildi")}>
+              İptal
+            </AsyncButton>
+          </>
+        )}
+        {a.Durum === "Tamamlandi" && (
+          <AsyncButton className="btn text-xs" onClick={() => set(a, "Onayli", "Geri alındı, ders iade edildi")}>
+            ↺ Geri al
+          </AsyncButton>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -283,7 +372,7 @@ function Settings({ data, onAvail }: { data: CoachDashboard; onAvail: (a: Availa
 
   return (
     <>
-      <h1 className="mb-3 text-2xl font-extrabold">Ayarlar</h1>
+      <h1 className="h-title mb-3">Ayarlar</h1>
       <div className="card">
         <b className="block">🗓 Haftalık müsaitlik</b>
         <p className="mb-3 text-xs text-neutral-400">Öğrenciler bu saat aralıklarındaki boş slotlardan randevu talep eder.</p>

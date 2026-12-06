@@ -19,16 +19,17 @@ Oturum bilgisi tarayıcının `localStorage` alanında saklanır.
 - Öğrenci ekleme/düzenleme/silme (Ad Soyad, yaş, boy, başlangıç kilosu, hedef, ders paketi, otomatik veya elle 6 haneli kod; kodu kopyala/paylaş)
 - Öğrenci listesinde **bugünkü durum**: öğün girildi mi (kcal), antrenman ilerlemesi (ör. 2/3), su, son aktivite, kalan ders
 - **Haftalık program oluşturucu** (Pzt–Paz): hareket, set, tekrar, dinlenme, antrenör notu; sıralama, başka güne kopyalama; öğrencinin girdiği ağırlık kayıtları
-- **Beslenme**: kalori/protein/karbonhidrat/yağ hedefleri, örnek öğün planı, son 7 günün kalori grafiği ve öğün dökümü
+- **Beslenme**: kalori/protein/karbonhidrat/yağ hedefleri, örnek öğün planı, son 7 günün kalori grafiği ve öğün dökümü, **öğrencinin gönderdiği öğün fotoğrafları**
+- **Randevu takvimi** (iPhone Takvim tarzı ay görünümü): günlere göre talep/onaylı/tamamlanan noktaları, gün ajandası; takvimden öğrenci seçip **00 / 15 / 30 / 45** dakikalık saat tekerleğiyle randevu ekleme
 - **Randevu yönetimi**: haftalık müsaitlik aralıkları, talepleri onaylama/reddetme, tek tıkla “Tamamlandı” (paketten 1 ders otomatik düşer, geri alınırsa iade edilir), öğrenci adına randevu ekleme
 - **Gelişim**: kilo ve bel/göğüs/kol/kalça ölçü grafikleri, check-in geçmişi (uyku/enerji yıldızları, notlar)
 
 **Öğrenci paneli**
-- **Bugün**: günün antrenmanı, kalori halkası, protein/su çubukları, yaklaşan randevu, check-in hatırlatması
-- **Beslenme**: 4 öğün (Kahvaltı, Öğle, Akşam, Ara Öğün) için açıklama + tahmini kalori/protein (yerleşik yiyecek listesinden otomatik tahmin), su sayacı (+250 / +500 / −250 ml), antrenörün öğün planı, geçmiş günler
-- **Antrenman**: haftalık program, harekete “Tamamlandı” işareti, kaldırılan ağırlık notu (ör. `60kg x 10`), dinlenme sayacı
-- **Randevu**: önümüzdeki 14 günün boş slotları, talep gönderme/iptal, kalan ders paketi
-- **Check-in**: haftada bir kilo, uyku (1–5★), enerji (1–5★), isteğe bağlı ölçüler ve not (aynı hafta tekrar gönderilirse güncellenir)
+- **Bugün**: haftalık ilerleme şeridi ve seri sayacı, kalori/protein/su halkaları, günün antrenmanı, yaklaşan randevu, check-in hatırlatması
+- **Beslenme**: son 14 günün gün şeridi, kalan kalori göstergesi, 4 öğün için **fotoğraf (kamera/galeri)** + açıklama + tahmini kalori/protein (yerleşik yiyecek listesi, son yenenler), dokunmatik su bardakları, antrenörün öğün planı
+- **Antrenman**: haftalık program, **set bazlı kayıt** (kg × tekrar, set başına ✓, “geçen sefer” değerleri), otomatik dinlenme sayacı (±15 sn)
+- **Randevu**: iPhone Takvim tarzı ay görünümünde boş günler, Sabah/Öğleden sonra/Akşam gruplu saatler, talep gönderme/iptal, kalan ders paketi
+- **Check-in**: haftada bir kilo (±0,1 kg adımlayıcı, öncekine göre fark), uyku ve enerji (emoji ölçeği 1–5), isteğe bağlı ölçüler ve not
 
 ## Google Sheets şeması
 Sekmeler ilk istekte (veya düzenleyicide `setup` çalıştırıldığında) otomatik oluşturulur. İstenen temel sütunlar korunmuş, işlevler için gereken ek sütunlar sağa eklenmiştir. Var olan bir sekmede eksik sütunlar sağa eklenir, mevcut veri silinmez.
@@ -37,7 +38,7 @@ Sekmeler ilk istekte (veya düzenleyicide `setup` çalıştırıldığında) oto
 |---|---|
 | `Ogrenciler` | ID, AdSoyad, ErisimKodu, Hedef, BaslangicKilo, GuncelKilo, KalanDers, HedefKalori, HedefProtein, *HedefKarbonhidrat, HedefYag, Yas, Boy, ToplamDers, OgunPlani, KayitTarihi* |
 | `AntrenmanProgramlari` | OgrenciID, Gun, HareketAdi, SetTekrar, Not, *ID, Sira, Set, Tekrar, Dinlenme* |
-| `OgunKayitlari` | Tarih, OgrenciID, OgunTipi, Aciklama, Kalori, Protein, SuLitre, *KayitID, Zaman* (su girişleri `OgunTipi = Su` satırlarıdır) |
+| `OgunKayitlari` | Tarih, OgrenciID, OgunTipi, Aciklama, Kalori, Protein, SuLitre, *KayitID, Zaman, Foto* (su girişleri `OgunTipi = Su` satırlarıdır; Foto = Drive küçük resim adresi) |
 | `Randevular` | RandevuID, OgrenciID, Tarih, Saat, Durum (Bekliyor/Onayli/Tamamlandi/Iptal), *Not, DersDusuldu, OlusturmaZamani* |
 | `GelisimLog` | Tarih, OgrenciID, Kilo, BelOlcusu, EnerjiPuani, Not, *ID, UykuPuani, GogusOlcusu, KolOlcusu, KalcaOlcusu* |
 | `AntrenmanKayitlari` *(ek)* | Tarih, OgrenciID, HareketID, HareketAdi, Tamamlandi, Agirlik, Zaman |
@@ -56,6 +57,8 @@ Tarih/saat/kod sütunları düz metin biçimindedir; Sheets bunları otomatik ta
    - **Erişimi olanlar: Herkes** (öğrenciler Google hesabı olmadan bağlanabilsin diye; yetkilendirme antrenör şifresi ve erişim kodlarıyla yapılır)
 6. **Dağıt**'a bas ve verilen **Web uygulaması URL'sini** (`https://script.google.com/macros/s/…/exec`) kopyala.
 7. Kontrol: URL'yi tarayıcıda açınca `{"ok":true,"data":{"app":"PT-Flow","status":"çalışıyor",…}}` görmelisin.
+
+> **Öğün fotoğrafları:** Fotoğraflar E-Tablonun sahibinin Google Drive'ında “Fitiko Öğün Fotoğrafları” klasörüne kaydedilir (bağlantıya sahip olan görüntüleyebilir). Bu sürüme güncellerken `Code.gs`'yi yapıştırdıktan sonra düzenleyicide **`setup`'ı bir kez çalıştırıp Drive iznini ver**, sonra yeni sürüm olarak dağıt. Fotoğraflar tarayıcıda ~1080 px JPEG'e küçültülerek gönderilir.
 
 > `Code.gs`'yi sonradan değiştirirsen: **Dağıt → Dağıtımları yönet → ✏️ Düzenle → Sürüm: Yeni sürüm → Dağıt**. Böylece URL değişmez.
 > Şifreni unutursan düzenleyicide `resetAdminLogin` fonksiyonunu çalıştır: giriş `admin` / `1234` olur, ilk girişte yenisini belirlersin.

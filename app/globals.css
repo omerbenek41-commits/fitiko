@@ -33,8 +33,20 @@ body {
 input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 input[type="number"] { -moz-appearance: textfield; }
 
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
+@keyframes sheet-up { from { transform: translateY(100%); } to { transform: translateY(0); } }
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+.sheet-up { animation: sheet-up .28s cubic-bezier(.2,.8,.2,1); }
+.sheet-bg { animation: fade-in .2s ease-out; }
+@keyframes pop { 0% { transform: scale(.6); } 60% { transform: scale(1.15); } 100% { transform: scale(1); } }
+.pop { animation: pop .3s ease-out; }
+.tabular-nums { font-variant-numeric: tabular-nums; }
+
 @layer components {
-  .card { @apply mb-3 rounded-2xl border border-neutral-800 bg-neutral-900 p-4; }
+  .card { @apply mb-3 rounded-[22px] border border-white/[0.06] bg-neutral-900 p-4; }
+  .h-title { @apply text-[28px] font-extrabold leading-tight tracking-tight; }
+  .sec { @apply mb-2 mt-5 px-1 text-[13px] font-semibold uppercase tracking-wide text-neutral-500; }
   .inp { @apply w-full rounded-xl border border-neutral-800 bg-neutral-800 p-2.5 text-white outline-none placeholder:text-neutral-500 focus:border-g/60; }
   .btn { @apply rounded-xl border border-neutral-700 bg-neutral-800 px-3 py-2 transition active:scale-95 disabled:opacity-40; }
   .pri { @apply rounded-xl bg-g px-3 py-2 font-bold text-black transition active:scale-95 disabled:opacity-40 disabled:active:scale-100; }
