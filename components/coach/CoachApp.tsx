@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
-import { api, getConn, resetDemo, setConn, setSession } from "@/lib/api";
+import { api, getConn, resetDemo, setSession } from "@/lib/api";
 import { SHORT, WEEK, ago, longToday, nowHm, prettyDay, today } from "@/lib/date";
 import { STATUS_CLS, STATUS_LABEL, type Appointment, type Availability, type CoachDashboard, type Status } from "@/lib/types";
 import { AsyncButton, BottomNav, Empty, ErrorBox, Field, Loading, Sheet, Spinner, Tabs, run, toast, useCached } from "../ui";
@@ -97,11 +97,6 @@ function Students({ data, onOpen, reload, goAppts }: { data: CoachDashboard; onO
         </button>
       </div>
 
-      {data.credsDefault === undefined && getConn()?.mode !== "demo" && (
-        <div className="card border-amber-400/40 bg-amber-400/5 text-xs text-amber-300">
-          ⚠️ Google Apps Script'teki <b>Code.gs eski sürüm</b>. Kullanıcı adı / şifre girişi için yeni Code.gs'yi yapıştırıp <b>Dağıt → Dağıtımları yönet → Düzenle → Yeni sürüm</b> ile güncelle.
-        </div>
-      )}
 
       <div className="mb-3 grid grid-cols-3 gap-2 text-center">
         <div className="card mb-0 p-3">
@@ -282,8 +277,7 @@ let sk = 0;
 
 function Settings({ data, onAvail }: { data: CoachDashboard; onAvail: (a: Availability[]) => void }) {
   const [slots, setSlots] = useState<Slot[]>(() => data.availability.map((a) => ({ ...a, key: ++sk })));
-  const conn = getConn();
-  const demo = conn?.mode === "demo";
+  const demo = getConn()?.mode === "demo";
   const byDay = useMemo(() => WEEK.map((g) => [g, slots.filter((s) => s.Gun === g)] as const), [slots]);
   const patch = (key: number, p: Partial<Slot>) => setSlots(slots.map((s) => (s.key === key ? { ...s, ...p } : s)));
 
@@ -351,35 +345,26 @@ function Settings({ data, onAvail }: { data: CoachDashboard; onAvail: (a: Availa
         <p className="mb-3 text-xs text-neutral-400">
           Kullanıcı adın: <b className="text-neutral-200">{data.username ?? "—"}</b>. Değiştirdiğinde diğer cihazlardaki antrenör oturumları kapanır.
         </p>
-        {demo ? <p className="text-xs text-neutral-500">Demo modunda hesap değiştirilemez.</p> : <AccountForm initialUser={data.username} onDone={() => {}} />}
+        {demo ? <p className="text-xs text-neutral-500">Deneme modunda hesap değiştirilemez.</p> : <AccountForm initialUser={data.username} onDone={() => {}} />}
       </div>
 
-      <div className="card text-sm">
-        <b className="mb-2 block">🔌 Bağlantı</b>
-        <div className="mb-3 break-all text-xs text-neutral-400">{conn?.mode === "demo" ? "Demo modu (veriler bu tarayıcıda)" : conn?.url}</div>
-        <div className="flex gap-2">
-          <button className="btn flex-1" onClick={() => setSession(null)}>
-            Çıkış yap
+      <div className="flex gap-2">
+        <button className="btn flex-1 py-3" onClick={() => confirm("Çıkış yapılsın mı?") && setSession(null)}>
+          Çıkış yap
+        </button>
+        {demo && (
+          <button
+            className="btn flex-1 py-3 text-red-400"
+            onClick={() => {
+              if (confirm("Örnek veriler sıfırlansın mı?")) {
+                resetDemo();
+                setSession(null);
+              }
+            }}
+          >
+            Örnek verileri sıfırla
           </button>
-          {conn?.mode === "demo" && (
-            <button
-              className="btn flex-1 text-red-400"
-              onClick={() => {
-                if (confirm("Demo verileri sıfırlansın mı?")) {
-                  resetDemo();
-                  setSession(null);
-                }
-              }}
-            >
-              Demoyu sıfırla
-            </button>
-          )}
-          {conn?.mode !== "demo" && (
-            <button className="btn flex-1 text-xs" onClick={() => confirm("Sunucu adresi silinip kurulum ekranına dönülsün mü?") && setConn(null)}>
-              Sunucuyu değiştir
-            </button>
-          )}
-        </div>
+        )}
       </div>
     </>
   );
