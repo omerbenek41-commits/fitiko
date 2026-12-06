@@ -320,14 +320,46 @@ export function Field({ label, children, hint }: { label: string; children: Reac
   );
 }
 
+/** Ekran klavyesi açık mı (yazı alanına odaklanıldı mı)? Açıkken alt menü gizlenir; aksi halde
+ *  Android'de klavyenin üstüne çıkıp yazı alanını ve "Gönder" düğmelerini kapatıyordu. */
+function useKeyboardOpen() {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    const isField = (el: Element | null) =>
+      !!el && (el.tagName === "TEXTAREA" || el.tagName === "SELECT" || (el.tagName === "INPUT" && !/^(checkbox|radio|button|submit|range|color|file)$/i.test((el as HTMLInputElement).type)));
+    const sync = () => setOpen(isField(document.activeElement));
+    const onOut = () => setTimeout(sync, 50); // bir alandan diğerine geçerken titremesin
+    document.addEventListener("focusin", sync);
+    document.addEventListener("focusout", onOut);
+    return () => {
+      document.removeEventListener("focusin", sync);
+      document.removeEventListener("focusout", onOut);
+    };
+  }, []);
+  return open;
+}
+
 export function BottomNav<T extends string>({ items, value, onChange }: { items: [T, string, string, number?][]; value: T; onChange: (v: T) => void }) {
+  const kb = useKeyboardOpen();
+  if (kb) return null;
   return (
-    <nav className="fixed bottom-0 left-0 right-0 z-20 mx-auto max-w-2xl border-t border-neutral-800 bg-neutral-950 pb-[env(safe-area-inset-bottom)] pt-1.5" style={{ display: "grid", gridTemplateColumns: `repeat(${items.length}, 1fr)` }}>
+    <nav
+      className="bottom-nav fixed bottom-0 left-0 right-0 z-20 mx-auto max-w-2xl border-t border-neutral-800 bg-neutral-950 pb-[env(safe-area-inset-bottom)]"
+      // minmax(0,1fr): sütunlar etiket uzunluğundan bağımsız olarak her zaman eşit genişlikte kalır
+      style={{ display: "grid", gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` }}
+    >
       {items.map(([id, ic, l, badge]) => (
-        <button key={id} onClick={() => onChange(id)} className={`relative flex flex-col items-center py-1 text-[11px] ${value === id ? "text-g" : "text-neutral-400"}`}>
-          <span className={`text-xl transition ${value === id ? "scale-110" : "opacity-70 grayscale"}`}>{ic}</span>
-          {l}
-          {!!badge && <span className="absolute right-[22%] top-0 min-w-[18px] rounded-full bg-o px-1 text-[10px] font-bold text-black">{badge}</span>}
+        <button
+          key={id}
+          onClick={() => onChange(id)}
+          aria-current={value === id ? "page" : undefined}
+          className={`flex h-14 min-w-0 flex-col items-center justify-center gap-0.5 px-0.5 text-[11px] leading-none ${value === id ? "text-g" : "text-neutral-400"}`}
+        >
+          <span className="relative block h-6 text-xl leading-6">
+            <span className={`block transition-opacity ${value === id ? "" : "opacity-60 grayscale"}`}>{ic}</span>
+            {!!badge && <span className="absolute -right-3 -top-1 min-w-[18px] rounded-full bg-o px-1 text-center text-[10px] font-bold leading-4 text-black">{badge}</span>}
+          </span>
+          <span className="block w-full truncate text-center">{l}</span>
         </button>
       ))}
     </nav>

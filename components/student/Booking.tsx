@@ -2,36 +2,62 @@
 import { useState } from "react";
 import { api } from "@/lib/api";
 import { dayName, nowHm, prettyDay, shortDate, SHORT, today } from "@/lib/date";
-import { STATUS_CLS, STATUS_LABEL, type Appointment } from "@/lib/types";
+import { STATUS_CLS, STATUS_LABEL, type Appointment, type Student } from "@/lib/types";
 import { AsyncButton, Bar, Empty, run } from "../ui";
 import type { Ctx } from "./StudentApp";
+
+type BookingState = { appointment: Appointment; appointments: Appointment[]; freeSlots: Record<string, string[]>; student: Student };
 
 export default function Booking({ ctx }: { ctx: Ctx }) {
   const { data } = ctx;
   const s = data.student;
-  const days = Object.keys(data.freeSlots).sort();
-  const [picked, setDay] = useState(days[0] || "");
-  const day = data.freeSlots[picked] ? picked : days[0] || "";
-  const [time, setTime] = useState("");
-  const [note, setNote] = useState("");
   const t = today(), now = nowHm();
+  // Önbellekteki (ör. dünden kalan) veride geçmiş gün/saatler olabilir: bunlar seçilemesin
+  const free: Record<string, string[]> = {};
+  Object.entries(data.freeSlots).forEach(([d, list]) => {
+    const l = d < t ? [] : d === t ? list.filter((h) => h > now) : list;
+    if (l.length) free[d] = l;
+  });
+  const days = Object.keys(free).sort();
+  const [picked, setDay] = useState(days[0] || "");
+  const day = free[picked] ? picked : days[0] || "";
+  const [time0, setTime] = useState("");
+  const time = (free[day] || []).includes(time0) ? time0 : "";
+  const [note, setNote] = useState("");
   const upcoming = (a: Appointment) => a.Tarih > t || (a.Tarih === t && a.Saat >= now);
   const active = data.appointments.filter((a) => (a.Durum === "Bekliyor" || a.Durum === "Onayli") && upcoming(a));
   const past = data.appointments.filter((a) => !active.includes(a)).reverse();
   const canBook = s.KalanDers > active.length;
-  const slots = data.freeSlots[day] || [];
+  const slots = free[day] || [];
+
+  // Sunucu yanıtı güncel randevuları ve boş saatleri taşır: ikinci bir yükleme beklenmez
+  const apply = (r: BookingState) => ctx.update((d) => ({ ...d, appointments: r.appointments, freeSlots: r.freeSlots, student: r.student }));
 
   async function request() {
-    const r = await run(() => api("student.requestAppointment", { Tarih: day, Saat: time, Not: note }), "Talep gönderildi, antrenör onayı bekleniyor");
+    const Tarih = day, Saat = time;
+    // İyimser: talep hemen "Onay bekliyor" olarak görünür, saat listeden düşer
+    const tmp: Appointment = { RandevuID: "tmp" + Date.now(), OgrenciID: s.ID, Tarih, Saat, Durum: "Bekliyor", Not: note, DersDusuldu: 0 };
+    ctx.update((d) => ({
+      ...d,
+      appointments: [...d.appointments, tmp].sort((a, b) => (a.Tarih + a.Saat).localeCompare(b.Tarih + b.Saat)),
+      freeSlots: { ...d.freeSlots, [Tarih]: (d.freeSlots[Tarih] || []).filter((h) => h !== Saat) },
+    }));
     setTime("");
     setNote("");
-    ctx.reload(); // başarısızsa da tazele: slot başkası tarafından alınmış olabilir
-    return r;
+    const r = await run(() => api<BookingState>("student.requestAppointment", { Tarih, Saat, Not: tmp.Not }), "Talep gönderildi, antrenör onayı bekleniyor");
+    if (r) apply(r);
+    else {
+      ctx.update((d) => ({ ...d, appointments: d.appointments.filter((a) => a.RandevuID !== tmp.RandevuID) }));
+      ctx.reload(); // saat başkası tarafından alınmış olabilir: güncel boş saatleri getir
+    }
   }
 
   async function cancel(a: Appointment) {
+    if (a.RandevuID.startsWith("tmp")) return;
     if (!confirm(`${prettyDay(a.Tarih)} ${a.Saat} randevun iptal edilsin mi?`)) return;
-    if (await run(() => api("student.cancelAppointment", { id: a.RandevuID }), "Randevu iptal edildi")) ctx.reload();
+    const r = await run(() => api<BookingState>("student.cancelAppointment", { id: a.RandevuID }), "Randevu iptal edildi");
+    if (r) apply(r);
+    else ctx.reload();
   }
 
   return (
@@ -61,9 +87,13 @@ export default function Booking({ ctx }: { ctx: Ctx }) {
                   <span className={`rounded-full px-2 py-0.5 text-xs ${STATUS_CLS[a.Durum]}`}>{a.Durum === "Bekliyor" ? "⏳ Onay bekliyor" : "✓ Onaylandı"}</span>
                 </div>
               </div>
-              <AsyncButton className="btn text-xs text-red-400" onClick={() => cancel(a)}>
-                İptal et
-              </AsyncButton>
+              {a.RandevuID.startsWith("tmp") ? (
+                <span className="text-xs text-neutral-500">Gönderiliyor…</span>
+              ) : (
+                <AsyncButton className="btn text-xs text-red-400" onClick={() => cancel(a)}>
+                  İptal et
+                </AsyncButton>
+              )}
             </div>
           ))}
         </>
@@ -89,7 +119,7 @@ export default function Booking({ ctx }: { ctx: Ctx }) {
                 >
                   <div className="text-[11px] opacity-80">{d === t ? "Bugün" : SHORT[dayName(d)]}</div>
                   <div className="text-sm font-bold">{shortDate(d)}</div>
-                  <div className="text-[10px] text-neutral-500">{data.freeSlots[d].length} boş</div>
+                  <div className="text-[10px] text-neutral-500">{free[d].length} boş</div>
                 </button>
               ))}
             </div>
