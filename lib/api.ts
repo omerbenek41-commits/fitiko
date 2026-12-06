@@ -21,8 +21,10 @@ const read = <T,>(k: string): T | null => {
 };
 const write = (k: string, v: unknown) => (v === null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)));
 
+/** Adres derlemeye gömülüyse (canlı site) her zaman o kullanılır; cihazda başka bir ayar seçilemez. */
 export function getConn(): Conn | null {
-  return read<Conn>(CONN_KEY) || (ENV_URL ? { mode: "remote", url: ENV_URL } : null);
+  if (ENV_URL) return { mode: "remote", url: ENV_URL };
+  return read<Conn>(CONN_KEY);
 }
 export function setConn(c: Conn | null) {
   write(CONN_KEY, c);
@@ -151,7 +153,7 @@ export async function load<T>(action: string, data: Record<string, unknown> = {}
 
 async function send<T>(action: string, data: Record<string, unknown>): Promise<T> {
   const conn = getConn();
-  if (!conn) throw new Error("Sunucu bağlantısı ayarlanmamış.");
+  if (!conn) throw new Error("Uygulama henüz kurulmamış.");
   const s = getSession();
   const req = {
     action,
@@ -172,17 +174,23 @@ async function send<T>(action: string, data: Record<string, unknown>): Promise<T
     try {
       r = await fetch(conn.url, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(req), redirect: "follow" });
     } catch {
-      throw new Error("Sunucuya ulaşılamadı. İnternet bağlantını kontrol et.");
+      throw new Error("Bağlantı kurulamadı. İnternetini kontrol edip tekrar dene.");
     }
     try {
       res = await r.json();
     } catch {
-      throw new Error("Sunucudan geçersiz yanıt geldi. Web App URL'sinin doğru ve erişimin 'Herkes' olduğundan emin ol.");
+      console.error("PT-Flow: geçersiz yanıt (Apps Script dağıtımı ve 'Herkes' erişimini kontrol et)", r.status);
+      throw new Error("Şu an bağlanılamıyor. Biraz sonra tekrar dene.");
     }
   }
   if (!res.ok) {
     const msg = res.error || "Bilinmeyen hata";
     if (msg.startsWith("AUTH:")) setSession(null);
+    // Teknik sunucu hatalarını kullanıcıya sade bir mesajla göster, ayrıntı konsolda kalsın
+    if (/^(Sunucu hatası|Bilinmeyen işlem)/.test(msg)) {
+      console.error("PT-Flow:", msg);
+      throw new Error("Bir sorun oluştu. Lütfen tekrar dene.");
+    }
     throw new Error(msg.replace(/^AUTH:\s*/, ""));
   }
   return res.data as T;

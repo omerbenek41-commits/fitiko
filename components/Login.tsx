@@ -186,7 +186,7 @@ export default function Login() {
               </button>
             </div>
           )}
-          {!hasEnvUrl() || conn.mode === "demo" ? (
+          {!hasEnvUrl() ? (
             <button
               className="mt-2 text-center text-xs text-neutral-500 underline"
               onClick={() => {
