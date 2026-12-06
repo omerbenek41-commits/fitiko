@@ -84,6 +84,7 @@ function resetAdminLogin() {
  * ============================================================ */
 
 let MEMO_ = {};
+let PSNAP_ = null; // istek boyunca betik özelliklerinin anlık kopyası (her okuma ayrı bir ağ çağrısı olmasın)
 let REQ_ = {};
 
 function AppError(msg) { this.userMessage = msg; this.message = msg; }
@@ -113,27 +114,67 @@ const ACTIONS = {
 };
 const READ_ONLY = { 'ping': 1, 'coach.dashboard': 1, 'coach.studentDetail': 1, 'student.dashboard': 1 };
 
+/** Okuma sonuçları CacheService'te 10 dk tutulur; herhangi bir yazma işlemi DATA_VER'i değiştirip önbelleği geçersiz kılar. */
+const CACHEABLE = { 'coach.dashboard': 1, 'coach.studentDetail': 1, 'student.dashboard': 1 };
+const NO_BUMP = { 'ping': 1, 'login': 1 };
+
 function handle_(req) {
   MEMO_ = {};
+  PSNAP_ = null;
   REQ_ = req || {};
   try {
     const action = String(REQ_.action || '');
     const fn = ACTIONS[action];
     if (!fn) fail_('Bilinmeyen işlem: ' + action);
     ensureSetup_(false);
-    const run = () => {
-      let ctx = {};
-      if (action.indexOf('coach.') === 0) ctx = requireCoach_(REQ_.token);
-      if (action.indexOf('student.') === 0) ctx = requireStudent_(REQ_.code);
-      return fn(REQ_.data || {}, ctx);
+    const auth = () => {
+      if (action.indexOf('coach.') === 0) return requireCoach_(REQ_.token);
+      if (action.indexOf('student.') === 0) return requireStudent_(REQ_.code);
+      return {};
     };
-    const data = READ_ONLY[action] ? run() : withLock_(run);
+
+    if (CACHEABLE[action]) {
+      if (action.indexOf('coach.') === 0) auth(); // antrenör jetonu her istekte doğrulanır (ucuz)
+      const cache = cache_();
+      const key = cache ? cacheKey_(action) : '';
+      if (key) {
+        // Öğrenci anahtarı erişim kodunu içerir; kayıt yalnızca doğrulanmış bir istekle ve aynı veri sürümünde oluşur
+        const hit = cache.get(key);
+        if (hit) return text_('{"ok":true,"data":' + hit + '}');
+      }
+      const str = JSON.stringify(fn(REQ_.data || {}, auth()));
+      if (key && str.length < 95000) {
+        try { cache.put(key, str, 600); } catch (e) { /* önbellek dolu: önemsiz */ }
+      }
+      return text_('{"ok":true,"data":' + str + '}');
+    }
+
+    const run = () => fn(REQ_.data || {}, auth());
+    const data = READ_ONLY[action] ? run() : withLock_(() => {
+      const r = run();
+      if (!NO_BUMP[action]) setProp_('DATA_VER', Date.now().toString(36) + Math.random().toString(36).slice(2, 6));
+      return r;
+    });
     return json_({ ok: true, data: data === undefined ? null : data });
   } catch (err) {
     const msg = err && err.userMessage ? err.userMessage : 'Sunucu hatası: ' + (err && err.message ? err.message : String(err));
     return json_({ ok: false, error: msg });
   }
 }
+
+function cache_() {
+  try { return typeof CacheService !== 'undefined' ? CacheService.getScriptCache() : null; } catch (e) { return null; }
+}
+
+function cacheKey_(action) {
+  const now = now_();
+  const parts = [action, prop_('DATA_VER') || '0', today_(), REQ_.code ? String(REQ_.code).toUpperCase() : '', JSON.stringify(REQ_.data || {})];
+  // Boş randevu saatleri o anki saate bağlı: 10 dakikalık dilimler
+  if (action === 'student.dashboard') parts.push(now.slice(0, 4));
+  return 'c_' + sha256_(parts.join('|'));
+}
+
+function text_(s) { return ContentService.createTextOutput(s).setMimeType(ContentService.MimeType.JSON); }
 
 function json_(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
@@ -146,6 +187,14 @@ function withLock_(fn) {
 }
 
 function props_() { return PropertiesService.getScriptProperties(); }
+function prop_(k) {
+  if (!PSNAP_) PSNAP_ = props_().getProperties();
+  return PSNAP_[k] === undefined ? null : PSNAP_[k];
+}
+function setProp_(k, v) {
+  props_().setProperty(k, String(v));
+  if (PSNAP_) PSNAP_[k] = String(v);
+}
 
 /** İstemcinin yerel tarihi/saati (sunucu saat dilimi farkından etkilenmemek için) */
 function today_() {
@@ -161,11 +210,12 @@ function now_() {
  * E-Tablo erişim katmanı
  * ============================================================ */
 
-function ss_() { return SpreadsheetApp.getActiveSpreadsheet(); }
+let SS_ = null;
+function ss_() { return SS_ || (SS_ = SpreadsheetApp.getActiveSpreadsheet()); }
 
 function ensureSetup_(force) {
+  if (!force && prop_('SCHEMA_V') === SCHEMA_VERSION) return;
   const p = props_();
-  if (!force && p.getProperty('SCHEMA_V') === SCHEMA_VERSION) return;
   const ss = ss_();
   Object.keys(SCHEMA).forEach((name) => {
     let sh = ss.getSheetByName(name);
@@ -188,7 +238,7 @@ function ensureSetup_(force) {
       if (h && NUMERIC.indexOf(h) === -1) sh.getRange(1, i + 1, sh.getMaxRows(), 1).setNumberFormat('@');
     });
   });
-  p.setProperty('SCHEMA_V', SCHEMA_VERSION);
+  setProp_('SCHEMA_V', SCHEMA_VERSION);
 }
 
 function pad2_(n) { return (n < 10 ? '0' : '') + n; }
@@ -329,10 +379,9 @@ function normUser_(u) { return String(u || '').trim().toLocaleLowerCase('tr'); }
 /** Antrenör hesabı. Hiç ayarlanmadıysa varsayılan: kullanıcı adı "admin", şifre CONFIG.DEFAULT_ADMIN_PASSWORD
  *  (eski sürümden PIN kaldıysa şifre olarak o kullanılır). */
 function adminCreds_() {
-  const p = props_();
-  const hash = p.getProperty('ADMIN_HASH');
-  if (hash) return { user: p.getProperty('ADMIN_USER') || 'admin', hash: hash, salt: p.getProperty('ADMIN_SALT') || '', isDefault: false };
-  const pass = p.getProperty('ADMIN_PIN') || CONFIG.DEFAULT_ADMIN_PASSWORD;
+  const hash = prop_('ADMIN_HASH');
+  if (hash) return { user: prop_('ADMIN_USER') || 'admin', hash: hash, salt: prop_('ADMIN_SALT') || '', isDefault: false };
+  const pass = prop_('ADMIN_PIN') || CONFIG.DEFAULT_ADMIN_PASSWORD;
   return { user: CONFIG.DEFAULT_ADMIN_USER, hash: sha256_('|' + pass), salt: '', isDefault: true };
 }
 
@@ -374,7 +423,7 @@ function cleanupTokens_() {
 }
 
 function requireCoach_(token) {
-  const exp = token ? Number(props_().getProperty('TOK_' + token) || 0) : 0;
+  const exp = token ? Number(prop_('TOK_' + token) || 0) : 0;
   if (exp < Date.now()) fail_('AUTH: Oturum süresi doldu, tekrar giriş yapın.');
   return { coach: true };
 }
@@ -402,10 +451,11 @@ function coachChangeCredentials_(d) {
   if (pass === CONFIG.DEFAULT_ADMIN_PASSWORD) fail_('Varsayılan şifreyi kullanamazsın.');
   const salt = id_('s') + id_('');
   const p = props_();
-  p.setProperty('ADMIN_USER', user);
-  p.setProperty('ADMIN_SALT', salt);
-  p.setProperty('ADMIN_HASH', sha256_(salt + '|' + pass));
+  setProp_('ADMIN_USER', user);
+  setProp_('ADMIN_SALT', salt);
+  setProp_('ADMIN_HASH', sha256_(salt + '|' + pass));
   p.deleteProperty('ADMIN_PIN');
+  if (PSNAP_) delete PSNAP_.ADMIN_PIN;
   const all = p.getProperties();
   Object.keys(all).forEach((k) => { if (k.indexOf('TOK_') === 0 && k !== 'TOK_' + REQ_.token) p.deleteProperty(k); });
   return { username: user };
@@ -492,7 +542,8 @@ function coachDashboard_() {
     .sort((a, b) => String(a.AdSoyad).localeCompare(String(b.AdSoyad), 'tr'));
   const from = addDays_(today, -14);
   const appts = table_('Randevular').rows.filter((r) => r.Tarih >= from || r.Durum === 'Bekliyor');
-  return { students: students, appointments: appointmentsView_(appts), availability: availability_(), credsDefault: adminCreds_().isDefault, username: adminCreds_().user };
+  const creds = adminCreds_();
+  return { students: students, appointments: appointmentsView_(appts), availability: availability_(), credsDefault: creds.isDefault, username: creds.user };
 }
 
 function asciiUpper_(s) {

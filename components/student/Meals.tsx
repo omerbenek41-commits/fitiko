@@ -1,16 +1,16 @@
 "use client";
 import { useMemo, useState } from "react";
-import { api } from "@/lib/api";
+import { api, pendingWrites } from "@/lib/api";
 import { FOODS } from "@/lib/foods";
 import { addDays, prettyDay, today } from "@/lib/date";
 import { MEALS, type Meal } from "@/lib/types";
-import { AsyncButton, Bar, Field, Sheet, run } from "../ui";
+import { AsyncButton, Bar, Field, Sheet, run, toast } from "../ui";
 import { type Ctx, waterGoal } from "./StudentApp";
 
 const ICON: Record<string, string> = { Kahvaltı: "🍳", Öğle: "🥗", Akşam: "🍽", "Ara Öğün": "🍎" };
 
 export default function Meals({ ctx }: { ctx: Ctx }) {
-  const { data, setData, date, setDate } = ctx;
+  const { data, date, setDate } = ctx;
   const s = data.student;
   const [adding, setAdding] = useState<string | null>(null);
   const [planOpen, setPlanOpen] = useState(false);
@@ -24,21 +24,23 @@ export default function Meals({ ctx }: { ctx: Ctx }) {
   async function addWater(ml: number) {
     // İyimser güncelleme: sayaç hemen değişir, sunucu arkada kaydeder
     const tmp: Meal = { KayitID: "tmp" + Date.now(), Tarih: date, OgrenciID: s.ID, OgunTipi: "Su", Aciklama: "", Kalori: 0, Protein: 0, SuLitre: ml / 1000, Zaman: new Date().toISOString() };
-    if (ml > 0) setData({ ...data, meals: [...data.meals, tmp] });
+    if (ml > 0) ctx.update((d) => ({ ...d, meals: [...d.meals, tmp] }));
     else {
       const lastW = [...data.meals].reverse().find((m) => m.OgunTipi === "Su");
       if (!lastW) return;
-      setData({ ...data, meals: data.meals.filter((m) => m !== lastW) });
+      ctx.update((d) => ({ ...d, meals: d.meals.filter((m) => m.KayitID !== lastW.KayitID) }));
     }
     await run(() => api("student.water", { Tarih: date, ml }));
-    ctx.reload();
+    // Hızlı ardışık dokunuşlarda her seferinde yeniden yükleme yapma; sıra bitince bir kez tazele
+    if (pendingWrites() === 0) ctx.reload();
   }
 
   async function del(m: Meal) {
     if (!confirm(`"${m.Aciklama}" silinsin mi?`)) return;
-    setData({ ...data, meals: data.meals.filter((x) => x.KayitID !== m.KayitID) });
+    if (m.KayitID.startsWith("tmp")) return toast("Kaydediliyor, birazdan tekrar dene.");
+    ctx.update((d) => ({ ...d, meals: d.meals.filter((x) => x.KayitID !== m.KayitID) }));
     await run(() => api("student.deleteMeal", { id: m.KayitID }), "Silindi");
-    ctx.reload();
+    if (pendingWrites() === 0) ctx.reload();
   }
 
   const glasses = Math.round(water / 0.25);
@@ -147,11 +149,13 @@ export default function Meals({ ctx }: { ctx: Ctx }) {
           <AddMeal
             type={adding}
             onSave={async (m) => {
-              const r = await run(() => api<Meal>("student.addMeal", { ...m, OgunTipi: adding, Tarih: date }), "Eklendi");
-              if (r) {
-                setData({ ...data, meals: [...data.meals, r] });
-                setAdding(null);
-              }
+              // İyimser ekleme: öğün hemen listede görünür, sunucu arkada kaydeder
+              const tmpId = "tmp" + Date.now();
+              const tmp: Meal = { KayitID: tmpId, Tarih: date, OgrenciID: s.ID, OgunTipi: adding, Aciklama: m.Aciklama, Kalori: m.Kalori, Protein: m.Protein, SuLitre: 0, Zaman: new Date().toISOString() };
+              ctx.update((d) => ({ ...d, meals: [...d.meals, tmp] }));
+              setAdding(null);
+              const r = await run(() => api<Meal>("student.addMeal", { ...m, OgunTipi: tmp.OgunTipi, Tarih: date }), "Kaydedildi ✓");
+              ctx.update((d) => ({ ...d, meals: r ? d.meals.map((x) => (x.KayitID === tmpId ? r : x)) : d.meals.filter((x) => x.KayitID !== tmpId) }));
             }}
           />
         </Sheet>

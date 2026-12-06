@@ -3,19 +3,19 @@ import { useMemo, useState } from "react";
 import { api } from "@/lib/api";
 import { addDays, prettyDay, shortDate, today } from "@/lib/date";
 import { STATUS_CLS, STATUS_LABEL, type Appointment, type Checkin, type Student, type StudentDetail as Detail } from "@/lib/types";
-import { AsyncButton, Bar, BarChart, Empty, ErrorBox, Field, LineChart, Loading, Sheet, Stars, Tabs, copyText, run, useLoad } from "../ui";
+import { AsyncButton, Bar, BarChart, Empty, ErrorBox, Field, LineChart, Loading, Sheet, Stars, Tabs, copyText, run, useCached } from "../ui";
 import ProgramEditor from "./ProgramEditor";
 import StudentForm from "./StudentForm";
 
 type Tab = "program" | "nutrition" | "progress" | "appts";
 
 export default function StudentDetail({ id, onBack, onChanged }: { id: string; onBack: () => void; onChanged: () => void }) {
-  const { data, setData, error, loading, reload } = useLoad(() => api<Detail>("coach.studentDetail", { id }), [id]);
+  const { data, setData, error, loading, reload } = useCached<Detail>("coach.studentDetail", { id });
   const [tab, setTab] = useState<Tab>("program");
   const [edit, setEdit] = useState(false);
 
   const header = (
-    <div style={{ top: "env(safe-area-inset-top)" }} className="sticky z-10 -mx-4 mb-3 flex items-center gap-3 bg-[#0d0f0e]/95 px-4 py-3 backdrop-blur">
+    <div style={{ top: "env(safe-area-inset-top)" }} className="sticky z-10 -mx-4 mb-3 flex items-center gap-3 bg-[#0d0f0e] px-4 py-3">
       <button className="grid h-9 w-9 place-items-center rounded-full bg-neutral-800" onClick={onBack} aria-label="Geri">
         ←
       </button>

@@ -1,49 +1,64 @@
 "use client";
-import { useEffect, useState } from "react";
-import { api, setSession } from "@/lib/api";
+import { useEffect, useRef, useState } from "react";
+import { setSession } from "@/lib/api";
 import { dayName, longToday, nowHm, prettyDay, today } from "@/lib/date";
 import type { StudentDashboard } from "@/lib/types";
-import { Bar, BottomNav, ErrorBox, Loading, Ring } from "../ui";
+import { Bar, BottomNav, ErrorBox, Loading, Ring, useCached } from "../ui";
 import Meals from "./Meals";
 import Training from "./Training";
 import Booking from "./Booking";
 import Checkin from "./Checkin";
 
 type Tab = "home" | "meals" | "training" | "booking" | "checkin";
-export type Ctx = { data: StudentDashboard; setData: (d: StudentDashboard) => void; reload: () => void; date: string; setDate: (d: string) => void };
+export type Ctx = {
+  data: StudentDashboard;
+  setData: (d: StudentDashboard) => void;
+  /** Her zaman en güncel veri üzerinde değişiklik yapar (sunucu yanıtı beklenirken başka değişiklikler olmuş olabilir) */
+  update: (fn: (d: StudentDashboard) => StudentDashboard) => void;
+  reload: () => void;
+  date: string;
+  setDate: (d: string) => void;
+};
 
 export const waterGoal = (kg: number) => (kg > 0 ? Math.min(4, Math.max(1.5, Math.round((kg * 0.035) / 0.25) * 0.25)) : 2.5);
 
 export default function StudentApp() {
   const [date, setDate] = useState(today());
-  const [data, setData] = useState<StudentDashboard | null>(null);
-  const [error, setError] = useState("");
+  const { data, setData, error, reload } = useCached<StudentDashboard>("student.dashboard", { date }, true);
   const [tab, setTab] = useState<Tab>("home");
+  const latest = useRef(data);
+  latest.current = data;
 
-  const load = async (d = date) => {
-    try {
-      const r = await api<StudentDashboard>("student.dashboard", { date: d });
-      setData(r);
-      setError("");
-    } catch (e: any) {
-      setError(e?.message || String(e));
-    }
-  };
-  useEffect(() => {
-    load(date);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [date]);
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [tab]);
   useEffect(() => {
-    const f = () => document.visibilityState === "visible" && load();
+    const f = () => document.visibilityState === "visible" && reload();
     document.addEventListener("visibilitychange", f);
     return () => document.removeEventListener("visibilitychange", f);
-  });
+  }, [reload]);
 
-  if (!data) return error ? <div className="p-4"><ErrorBox text={error} retry={() => load()} /></div> : <Loading />;
-  const ctx: Ctx = { data, setData, reload: () => load(), date, setDate };
+  if (!data)
+    return error ? (
+      <div className="p-4">
+        <ErrorBox text={error} retry={() => reload(false)} />
+      </div>
+    ) : (
+      <Loading />
+    );
+  const ctx: Ctx = {
+    data,
+    setData,
+    update: (fn) => {
+      if (!latest.current) return;
+      const next = fn(latest.current);
+      latest.current = next;
+      setData(next);
+    },
+    reload: () => reload(),
+    date,
+    setDate,
+  };
   const pending = !data.thisWeekCheckin ? 1 : 0;
 
   return (

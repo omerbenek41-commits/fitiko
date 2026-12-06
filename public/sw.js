@@ -1,6 +1,6 @@
 // PT-Flow service worker: uygulama kabuğunu önbelleğe alır (hızlı açılış, ana ekrana eklenebilir PWA).
 // Google Apps Script API istekleri farklı kaynakta olduğu için önbelleğe alınmaz; veriler her zaman canlıdır.
-const CACHE = "ptflow-v2";
+const CACHE = "ptflow-v3";
 const CORE = ["./", "./index.html", "./manifest.webmanifest", "./icon.svg"];
 
 self.addEventListener("install", (e) => {
@@ -17,17 +17,16 @@ self.addEventListener("fetch", (e) => {
   const req = e.request;
   if (req.method !== "GET" || new URL(req.url).origin !== location.origin) return;
 
-  // Sayfa istekleri: önce ağ (güncel sürüm), olmazsa önbellek
+  // Sayfa istekleri: önce ağ (güncel sürüm); ağ 2.5 sn içinde yanıt vermezse veya yoksa önbellekteki sayfa
   if (req.mode === "navigate") {
-    e.respondWith(
-      fetch(req)
-        .then((res) => {
-          const copy = res.clone();
-          caches.open(CACHE).then((c) => c.put(req, copy));
-          return res;
-        })
-        .catch(() => caches.match(req).then((r) => r || caches.match("./index.html") || caches.match("./")))
-    );
+    const network = fetch(req).then((res) => {
+      const copy = res.clone();
+      caches.open(CACHE).then((c) => c.put(req, copy));
+      return res;
+    });
+    const fallback = () => caches.match(req).then((r) => r || caches.match("./index.html") || caches.match("./"));
+    const timeout = new Promise((resolve) => setTimeout(() => fallback().then((r) => r && resolve(r)), 2500));
+    e.respondWith(Promise.race([network.catch(() => fallback()), timeout]).then((r) => r || network));
     return;
   }
 

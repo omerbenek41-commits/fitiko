@@ -7,7 +7,7 @@ import { Bar, Empty, run } from "../ui";
 import type { Ctx } from "./StudentApp";
 
 export default function Training({ ctx }: { ctx: Ctx }) {
-  const { data, setData } = ctx;
+  const { data } = ctx;
   const t = today();
   const todayName = dayName(t);
   const [day, setDay] = useState(todayName);
@@ -26,7 +26,7 @@ export default function Training({ ctx }: { ctx: Ctx }) {
   async function save(p: ProgramItem, patch: Partial<WorkoutLog>) {
     const cur = logOf(p);
     const next: WorkoutLog = { Tarih: t, OgrenciID: data.student.ID, HareketID: p.ID!, HareketAdi: p.HareketAdi, Tamamlandi: cur?.Tamamlandi ?? 0, Agirlik: cur?.Agirlik ?? "", Zaman: new Date().toISOString(), ...patch };
-    setData({ ...data, workoutLogs: [...data.workoutLogs.filter((l) => l.HareketID !== p.ID), next] });
+    ctx.update((d) => ({ ...d, workoutLogs: [...d.workoutLogs.filter((l) => l.HareketID !== p.ID), next] }));
     const r = await run(() => api("student.logExercise", { Tarih: t, HareketID: p.ID, Tamamlandi: !!next.Tamamlandi, Agirlik: next.Agirlik }));
     if (!r) ctx.reload();
   }
