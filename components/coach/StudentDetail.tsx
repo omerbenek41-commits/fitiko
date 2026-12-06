@@ -2,22 +2,36 @@
 import { useMemo, useState } from "react";
 import { api } from "@/lib/api";
 import { addDays, prettyDay, shortDate, today } from "@/lib/date";
-import { STATUS_CLS, STATUS_LABEL, type Appointment, type Checkin, type Student, type StudentDetail as Detail } from "@/lib/types";
-import { AsyncButton, Bar, BarChart, Empty, ErrorBox, Field, LineChart, Loading, Sheet, Stars, Tabs, copyText, run, useCached } from "../ui";
+import { STATUS_CLS, STATUS_LABEL, type Appointment, type Availability, type Checkin, type Meal, type Student, type StudentDetail as Detail } from "@/lib/types";
+import { AsyncButton, Bar, BarChart, Empty, ErrorBox, Field, LineChart, Loading, PhotoViewer, Sheet, Stars, Tabs, copyText, run, useCached } from "../ui";
+import NewAppointment from "./NewAppointment";
+import { IChevL, IPlus } from "../icons";
 import ProgramEditor from "./ProgramEditor";
 import StudentForm from "./StudentForm";
 
 type Tab = "program" | "nutrition" | "progress" | "appts";
 
-export default function StudentDetail({ id, onBack, onChanged }: { id: string; onBack: () => void; onChanged: () => void }) {
+export default function StudentDetail({
+  id,
+  onBack,
+  onChanged,
+  allAppointments = [],
+  availability = [],
+}: {
+  id: string;
+  onBack: () => void;
+  onChanged: () => void;
+  allAppointments?: Appointment[];
+  availability?: Availability[];
+}) {
   const { data, setData, error, loading, reload } = useCached<Detail>("coach.studentDetail", { id });
   const [tab, setTab] = useState<Tab>("program");
   const [edit, setEdit] = useState(false);
 
   const header = (
-    <div style={{ top: "env(safe-area-inset-top)" }} className="sticky z-10 -mx-4 mb-3 flex items-center gap-3 bg-[#0d0f0e] px-4 py-3">
-      <button className="grid h-9 w-9 place-items-center rounded-full bg-neutral-800" onClick={onBack} aria-label="Geri">
-        ←
+    <div style={{ top: "env(safe-area-inset-top)" }} className="sticky z-10 -mx-4 mb-3 flex items-center gap-2 bg-[#0d0f0e]/90 px-3 py-2.5 backdrop-blur-xl">
+      <button className="flex items-center text-g" onClick={onBack} aria-label="Geri">
+        <IChevL size={26} />
       </button>
       <b className="truncate text-lg">{data?.student.AdSoyad ?? "Öğrenci"}</b>
     </div>
@@ -116,6 +130,8 @@ export default function StudentDetail({ id, onBack, onChanged }: { id: string; o
         <StudentAppointments
           student={s}
           list={data.appointments}
+          allAppointments={allAppointments}
+          availability={availability}
           onChanged={() => {
             reload(true);
             onChanged();
@@ -159,10 +175,34 @@ function Nutrition({ data, onSaved }: { data: Detail; onSaved: (s: Student) => v
     });
   }, [data.meals]);
   const [openDay, setOpenDay] = useState(today());
+  const [photo, setPhoto] = useState<Meal | null>(null);
   const od = last7.find((x) => x.d === openDay);
+  const photos = data.meals.filter((m) => m.Foto).sort((a, b) => b.Zaman.localeCompare(a.Zaman));
 
   return (
     <div>
+      {photos.length > 0 && (
+        <div className="card">
+          <div className="mb-2 flex items-baseline justify-between">
+            <b>📷 Öğün fotoğrafları</b>
+            <span className="text-xs text-neutral-500">son 14 gün · {photos.length}</span>
+          </div>
+          <div className="no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4">
+            {photos.map((m) => (
+              <button key={m.KayitID} className="relative h-28 w-28 shrink-0 overflow-hidden rounded-2xl bg-neutral-800" onClick={() => setPhoto(m)}>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={m.Foto} alt="" className="h-full w-full object-cover" referrerPolicy="no-referrer" loading="lazy" />
+                <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 to-transparent px-2 pb-1.5 pt-4 text-left text-[10px] leading-tight text-white">
+                  {prettyDay(m.Tarih, false)} · {m.OgunTipi}
+                  <br />
+                  {m.Kalori} kcal
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      {photo?.Foto && <PhotoViewer src={photo.Foto} caption={`${prettyDay(photo.Tarih)} · ${photo.OgunTipi} · ${photo.Aciklama} · ${photo.Kalori} kcal, ${photo.Protein} g protein`} onClose={() => setPhoto(null)} />}
       <div className="card">
         <b className="mb-3 block">Günlük makro hedefleri</b>
         <div className="grid grid-cols-2 gap-2">
@@ -223,8 +263,14 @@ function Nutrition({ data, onSaved }: { data: Detail; onSaved: (s: Student) => v
               <div className="text-xs text-neutral-500">Bu gün öğün girilmemiş.</div>
             ) : (
               od.meals.map((m) => (
-                <div key={m.KayitID} className="flex justify-between border-t border-neutral-800 py-1.5">
-                  <span>
+                <div key={m.KayitID} className="flex items-center gap-3 border-t border-neutral-800 py-2">
+                  {m.Foto && (
+                    <button className="h-11 w-11 shrink-0 overflow-hidden rounded-lg bg-neutral-800" onClick={() => setPhoto(m)} aria-label="Fotoğrafı büyüt">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={m.Foto} alt="" className="h-full w-full object-cover" referrerPolicy="no-referrer" loading="lazy" />
+                    </button>
+                  )}
+                  <span className="min-w-0 flex-1">
                     <span className="text-neutral-400">{m.OgunTipi}:</span> {m.Aciklama}
                   </span>
                   <span className="shrink-0 pl-2 text-xs text-neutral-400">
@@ -300,41 +346,62 @@ export function Progress({ list }: { list: Checkin[] }) {
   );
 }
 
-function StudentAppointments({ student, list, onChanged }: { student: Student; list: Appointment[]; onChanged: () => void }) {
-  const [date, setDate] = useState(addDays(today(), 1));
-  const [time, setTime] = useState("10:00");
+function StudentAppointments({
+  student,
+  list,
+  allAppointments,
+  availability,
+  onChanged,
+}: {
+  student: Student;
+  list: Appointment[];
+  allAppointments: Appointment[];
+  availability: Availability[];
+  onChanged: () => void;
+}) {
+  const [adding, setAdding] = useState(false);
   const done = list.filter((a) => a.Durum === "Tamamlandi").length;
+  // Çakışma kontrolü için tüm öğrencilerin randevuları (antrenör panosundan) + bu öğrencininkiler
+  const merged = [...allAppointments.filter((a) => !list.some((x) => x.RandevuID === a.RandevuID)), ...list];
   return (
     <div>
-      <div className="card">
-        <b className="mb-2 block">Randevu ekle</b>
-        <div className="mb-2 grid grid-cols-2 gap-2">
-          <input type="date" className="inp" value={date} onChange={(e) => setDate(e.target.value)} />
-          <input type="time" className="inp" step={900} value={time} onChange={(e) => setTime(e.target.value)} />
+      <button className="card flex w-full items-center gap-3 text-left active:scale-[.99]" onClick={() => setAdding(true)}>
+        <span className="grid h-10 w-10 place-items-center rounded-full bg-g text-black">
+          <IPlus />
+        </span>
+        <div className="flex-1">
+          <b className="block">Takvimden randevu ekle</b>
+          <span className="text-xs text-neutral-400">Gün ve saat seç (00 / 15 / 30 / 45) · onaylı olarak eklenir</span>
         </div>
-        <AsyncButton
-          className="pri w-full"
-          onClick={async () => {
-            if (await run(() => api("coach.createAppointment", { studentId: student.ID, Tarih: date, Saat: time }), "Randevu eklendi (onaylı)")) onChanged();
-          }}
-        >
-          Onaylı randevu oluştur
-        </AsyncButton>
-      </div>
-      <div className="mb-2 text-xs text-neutral-400">
+      </button>
+      <div className="mb-2 px-1 text-xs text-neutral-400">
         Toplam {list.length} randevu · {done} ders tamamlandı · {student.KalanDers} ders kaldı
       </div>
       {list.length === 0 && <Empty icon="📅" text="Randevu yok." />}
       {[...list].reverse().map((a) => (
         <div key={a.RandevuID} className="card flex items-center justify-between p-3 text-sm">
           <div>
-            <b>{prettyDay(a.Tarih)}</b> · {a.Saat}
+            <b>{prettyDay(a.Tarih)}</b> · <span className="tabular-nums">{a.Saat}</span>
             {a.Not && <div className="text-xs text-neutral-500">{a.Not}</div>}
           </div>
           <span className={`rounded-full px-2 py-0.5 text-xs ${STATUS_CLS[a.Durum]}`}>{STATUS_LABEL[a.Durum]}</span>
         </div>
       ))}
-      <p className="text-center text-xs text-neutral-500">Durum değiştirmek için alttaki 📅 Randevular sekmesini kullan.</p>
+      <p className="text-center text-xs text-neutral-500">Durum değiştirmek için alttaki Randevular sekmesini kullan.</p>
+      {adding && (
+        <Sheet title={`${student.AdSoyad} · randevu`} onClose={() => setAdding(false)}>
+          <NewAppointment
+            fixedStudent={student}
+            initialDate={addDays(today(), 1)}
+            appointments={merged}
+            availability={availability}
+            onCreated={() => {
+              setAdding(false);
+              onChanged();
+            }}
+          />
+        </Sheet>
+      )}
     </div>
   );
 }

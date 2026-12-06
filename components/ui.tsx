@@ -1,15 +1,16 @@
 "use client";
 import { ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { cacheKey, load, peek, remember } from "@/lib/api";
+import { IX } from "./icons";
 
-export function Ring({ v, max, color, label, size = 84, stroke = 10, children }: { v: number; max: number; color: string; label?: string; size?: number; stroke?: number; children?: ReactNode }) {
+export function Ring({ v, max, color, label, size = 84, stroke = 10, children, track = "#232826" }: { v: number; max: number; color: string; label?: string; size?: number; stroke?: number; children?: ReactNode; track?: string }) {
   const r = (size - stroke) / 2,
     C = 2 * Math.PI * r,
     p = max > 0 ? Math.min(Math.max(v / max, 0), 1) : 0;
   return (
     <div className="relative grid place-items-center" style={{ width: size, height: size }}>
       <svg width={size} height={size} className="-rotate-90">
-        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="#232826" strokeWidth={stroke} />
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={track} strokeWidth={stroke} />
         <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={color} strokeWidth={stroke} strokeLinecap="round" strokeDasharray={`${C * p} ${C}`} style={{ transition: "stroke-dasharray .4s" }} />
       </svg>
       <div className="absolute text-center leading-tight">
@@ -24,10 +25,10 @@ export function Ring({ v, max, color, label, size = 84, stroke = 10, children }:
   );
 }
 
-export function Bar({ v, max, color = "#34d27b" }: { v: number; max: number; color?: string }) {
+export function Bar({ v, max, color = "#34d27b", h = "h-2" }: { v: number; max: number; color?: string; h?: string }) {
   const p = max > 0 ? Math.min(v / max, 1) * 100 : 0;
   return (
-    <div className="h-2 w-full overflow-hidden rounded-full bg-neutral-800">
+    <div className={`${h} w-full overflow-hidden rounded-full bg-neutral-800`}>
       <div className="h-full rounded-full transition-all" style={{ width: `${p}%`, background: color }} />
     </div>
   );
@@ -45,12 +46,13 @@ export function Sheet({ title, onClose, children }: { title: string; onClose: ()
     };
   }, [onClose]);
   return (
-    <div className="fixed inset-0 z-30 flex items-end justify-center bg-black/70" onClick={onClose}>
-      <div className="flex max-h-[calc(100dvh-env(safe-area-inset-top)-1rem)] w-full max-w-2xl flex-col rounded-t-3xl border-t border-neutral-800 bg-neutral-900" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between px-4 pb-2 pt-4">
+    <div className="sheet-bg fixed inset-0 z-30 flex items-end justify-center bg-black/70 backdrop-blur-[2px]" onClick={onClose}>
+      <div className="sheet-up flex max-h-[calc(100dvh-env(safe-area-inset-top)-0.5rem)] w-full max-w-2xl flex-col rounded-t-[28px] border-t border-neutral-800 bg-neutral-900" onClick={(e) => e.stopPropagation()}>
+        <div className="mx-auto mt-2 h-1.5 w-10 rounded-full bg-neutral-700" />
+        <div className="flex items-center justify-between px-4 pb-2 pt-2">
           <b className="text-lg">{title}</b>
           <button className="grid h-8 w-8 place-items-center rounded-full bg-neutral-800 text-neutral-300" onClick={onClose} aria-label="Kapat">
-            ✕
+            <IX size={16} />
           </button>
         </div>
         <div className="overflow-y-auto px-4 pb-[max(1rem,env(safe-area-inset-bottom))]">{children}</div>
@@ -300,9 +302,9 @@ export function Stars({ value, onChange, size = "text-2xl" }: { value: number; o
 
 export function Tabs<T extends string>({ value, onChange, items }: { value: T; onChange: (v: T) => void; items: [T, ReactNode][] }) {
   return (
-    <div className="mb-3 flex gap-1 overflow-x-auto rounded-xl bg-neutral-900 p-1">
+    <div className="no-scrollbar mb-3 flex gap-0.5 overflow-x-auto rounded-[14px] bg-neutral-800/70 p-[3px]">
       {items.map(([id, label]) => (
-        <button key={id} onClick={() => onChange(id)} className={`flex-1 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium transition ${value === id ? "bg-neutral-700 text-white" : "text-neutral-400"}`}>
+        <button key={id} onClick={() => onChange(id)} className={`flex-1 whitespace-nowrap rounded-[11px] px-3 py-1.5 text-[13px] font-semibold transition ${value === id ? "bg-neutral-600 text-white shadow" : "text-neutral-400"}`}>
           {label}
         </button>
       ))}
@@ -339,12 +341,12 @@ function useKeyboardOpen() {
   return open;
 }
 
-export function BottomNav<T extends string>({ items, value, onChange }: { items: [T, string, string, number?][]; value: T; onChange: (v: T) => void }) {
+export function BottomNav<T extends string>({ items, value, onChange }: { items: [T, ReactNode, string, number?][]; value: T; onChange: (v: T) => void }) {
   const kb = useKeyboardOpen();
   if (kb) return null;
   return (
     <nav
-      className="bottom-nav fixed bottom-0 left-0 right-0 z-20 mx-auto max-w-2xl border-t border-neutral-800 bg-neutral-950 pb-[env(safe-area-inset-bottom)]"
+      className="bottom-nav fixed bottom-0 left-0 right-0 z-20 mx-auto max-w-2xl border-t border-white/5 bg-[#0d0f0e]/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl"
       // minmax(0,1fr): sütunlar etiket uzunluğundan bağımsız olarak her zaman eşit genişlikte kalır
       style={{ display: "grid", gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` }}
     >
@@ -353,11 +355,11 @@ export function BottomNav<T extends string>({ items, value, onChange }: { items:
           key={id}
           onClick={() => onChange(id)}
           aria-current={value === id ? "page" : undefined}
-          className={`flex h-14 min-w-0 flex-col items-center justify-center gap-0.5 px-0.5 text-[11px] leading-none ${value === id ? "text-g" : "text-neutral-400"}`}
+          className={`flex h-[54px] min-w-0 flex-col items-center justify-center gap-1 px-0.5 text-[10.5px] font-medium leading-none transition ${value === id ? "text-g" : "text-neutral-500"}`}
         >
-          <span className="relative block h-6 text-xl leading-6">
-            <span className={`block transition-opacity ${value === id ? "" : "opacity-60 grayscale"}`}>{ic}</span>
-            {!!badge && <span className="absolute -right-3 -top-1 min-w-[18px] rounded-full bg-o px-1 text-center text-[10px] font-bold leading-4 text-black">{badge}</span>}
+          <span className="relative block">
+            {ic}
+            {!!badge && <span className="absolute -right-2.5 -top-1.5 min-w-[17px] rounded-full bg-o px-1 text-center text-[10px] font-bold leading-[17px] text-black">{badge}</span>}
           </span>
           <span className="block w-full truncate text-center">{l}</span>
         </button>
@@ -372,5 +374,71 @@ export async function copyText(text: string, msg = "Kopyalandı") {
     toast(msg);
   } catch {
     prompt("Kopyala:", text);
+  }
+}
+
+/** Apple Fitness tarzı iç içe halkalar */
+export function Rings({ rings, size = 120, stroke = 12, gap = 3, children }: { rings: { v: number; max: number; color: string }[]; size?: number; stroke?: number; gap?: number; children?: ReactNode }) {
+  return (
+    <div className="relative grid place-items-center" style={{ width: size, height: size }}>
+      <svg width={size} height={size} className="-rotate-90">
+        {rings.map((g, i) => {
+          const r = (size - stroke) / 2 - i * (stroke + gap);
+          const C = 2 * Math.PI * r;
+          const p = g.max > 0 ? Math.min(Math.max(g.v / g.max, 0), 1) : 0;
+          return (
+            <g key={i}>
+              <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={g.color} strokeOpacity={0.18} strokeWidth={stroke} />
+              <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={g.color} strokeWidth={stroke} strokeLinecap="round" strokeDasharray={`${C * p} ${C}`} style={{ transition: "stroke-dasharray .5s" }} />
+            </g>
+          );
+        })}
+      </svg>
+      {children && <div className="absolute text-center leading-tight">{children}</div>}
+    </div>
+  );
+}
+
+/** Tam ekran fotoğraf görüntüleyici */
+export function PhotoViewer({ src, caption, onClose }: { src: string; caption?: ReactNode; onClose: () => void }) {
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, [onClose]);
+  return (
+    <div className="sheet-bg fixed inset-0 z-50 flex flex-col bg-black/95" onClick={onClose}>
+      <div className="flex justify-end p-3 pt-[calc(env(safe-area-inset-top)+0.75rem)]">
+        <button className="grid h-9 w-9 place-items-center rounded-full bg-white/10 text-white" aria-label="Kapat">
+          <IX size={18} />
+        </button>
+      </div>
+      <div className="grid flex-1 place-items-center overflow-hidden px-3">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={src} alt="" className="max-h-full max-w-full rounded-2xl object-contain" referrerPolicy="no-referrer" />
+      </div>
+      {caption && <div className="p-4 pb-[calc(env(safe-area-inset-bottom)+1rem)] text-center text-sm text-neutral-300">{caption}</div>}
+    </div>
+  );
+}
+
+/** Seçilen görseli tarayıcıda küçültüp JPEG data URL'ye çevirir (yükleme hızlı olsun, kota dolmasın) */
+export async function compressImage(file: File, maxSide = 1080, quality = 0.72): Promise<string> {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((res, rej) => {
+      const i = new Image();
+      i.onload = () => res(i);
+      i.onerror = () => rej(new Error("Görsel açılamadı. Farklı bir fotoğraf dene."));
+      i.src = url;
+    });
+    const k = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement("canvas");
+    c.width = Math.round(img.naturalWidth * k);
+    c.height = Math.round(img.naturalHeight * k);
+    c.getContext("2d")!.drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL("image/jpeg", quality);
+  } finally {
+    URL.revokeObjectURL(url);
   }
 }

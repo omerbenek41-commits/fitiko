@@ -1,9 +1,10 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { setSession } from "@/lib/api";
-import { dayName, longToday, nowHm, prettyDay, today } from "@/lib/date";
+import { addDays, dayName, longToday, nowHm, prettyDay, today, WEEK } from "@/lib/date";
 import type { StudentDashboard } from "@/lib/types";
-import { Bar, BottomNav, ErrorBox, Loading, Ring, useCached } from "../ui";
+import { Bar, BottomNav, ErrorBox, Loading, Ring, Rings, useCached } from "../ui";
+import { ICalendar, IChevR, IClipboard, IDumbbell, IFood, IHome } from "../icons";
 import Meals from "./Meals";
 import Training from "./Training";
 import Booking from "./Booking";
@@ -89,142 +90,210 @@ export default function StudentApp() {
           setTab(t);
         }}
         items={[
-          ["home", "🏠", "Bugün"],
-          ["meals", "🥗", "Beslenme"],
-          ["training", "🏋️", "Antrenman"],
-          ["booking", "📅", "Randevu"],
-          ["checkin", "📋", "Check-in", pending],
+          ["home", <IHome key="h" />, "Bugün"],
+          ["meals", <IFood key="m" />, "Beslenme"],
+          ["training", <IDumbbell key="t" />, "Antrenman"],
+          ["booking", <ICalendar key="b" />, "Randevu"],
+          ["checkin", <IClipboard key="c" />, "Check-in", pending],
         ]}
       />
     </div>
   );
 }
 
+const MON = ["Oca", "Şub", "Mar", "Nis", "May", "Haz", "Tem", "Ağu", "Eyl", "Eki", "Kas", "Ara"];
+
 function Home({ ctx, go }: { ctx: Ctx; go: (t: Tab) => void }) {
   const { data } = ctx;
   const s = data.student;
   const t = today();
-  const isToday = data.date === t;
   const todays = data.program.filter((p) => p.Gun === dayName(t));
   const done = todays.filter((p) => data.workoutLogs.some((l) => l.HareketID === p.ID && l.Tamamlandi)).length;
-  const food = data.meals.filter((m) => m.OgunTipi !== "Su");
+  const isToday = data.date === t;
+  const food = isToday ? data.meals.filter((m) => m.OgunTipi !== "Su") : [];
   const kcal = food.reduce((a, m) => a + m.Kalori, 0);
   const protein = food.reduce((a, m) => a + m.Protein, 0);
-  const water = Math.max(0, data.meals.reduce((a, m) => a + m.SuLitre, 0));
+  const water = isToday ? Math.max(0, data.meals.reduce((a, m) => a + m.SuLitre, 0)) : 0;
   const wg = waterGoal(s.GuncelKilo);
   const now = nowHm();
   const next = data.appointments.find((a) => (a.Durum === "Onayli" || a.Durum === "Bekliyor") && (a.Tarih > t || (a.Tarih === t && a.Saat >= now)));
+  const first = s.AdSoyad.split(" ")[0];
+
+  // Bu haftanın günleri (Pzt–Paz): antrenman ve öğün kaydı durumu
+  const wd = (new Date(t + "T12:00").getDay() + 6) % 7;
+  const week = WEEK.map((g, i) => {
+    const d = addDays(t, i - wd);
+    const plan = data.program.filter((p) => p.Gun === g).length;
+    const r = d === t ? { done, meals: food.length } : data.recent?.[d];
+    return { d, g, plan, done: r?.done ?? 0, meals: r?.meals ?? 0, future: d > t };
+  });
+  const streak = (() => {
+    let n = 0;
+    for (let i = 0; i < 14; i++) {
+      const d = addDays(t, -i);
+      const r = d === t ? { meals: food.length, done } : data.recent?.[d];
+      if (r && (r.meals > 0 || r.done > 0)) n++;
+      else if (i > 0) break;
+    }
+    return n;
+  })();
 
   return (
     <>
-      <div className="mb-4 flex items-start justify-between">
+      <div className="mb-4 flex items-center justify-between">
         <div>
-          <div className="text-xs text-neutral-400">{longToday()}</div>
-          <h1 className="text-2xl font-extrabold">Selam {s.AdSoyad.split(" ")[0]} 💪</h1>
-          <span className="chip chip-on mt-1 inline-block text-xs">{s.Hedef}</span>
+          <div className="text-[13px] font-semibold uppercase tracking-wide text-neutral-500">{longToday()}</div>
+          <h1 className="h-title">Selam {first}</h1>
         </div>
-        <button className="text-xs text-neutral-500 underline" onClick={() => confirm("Çıkış yapılsın mı?") && setSession(null)}>
-          Çıkış
+        <button
+          className="grid h-11 w-11 place-items-center rounded-full bg-gradient-to-br from-g to-emerald-700 text-lg font-black text-black"
+          onClick={() => confirm("Çıkış yapılsın mı?") && setSession(null)}
+          aria-label="Hesap / çıkış"
+        >
+          {first.charAt(0).toLocaleUpperCase("tr")}
         </button>
       </div>
 
+      <div className="card px-2 py-3">
+        <div className="grid grid-cols-7">
+          {week.map((w) => {
+            const isT = w.d === t;
+            const p = w.plan ? w.done / w.plan : w.meals ? 1 : 0;
+            return (
+              <div key={w.d} className="flex flex-col items-center gap-1">
+                <span className={`text-[10px] font-semibold ${isT ? "text-g" : "text-neutral-500"}`}>{w.g.slice(0, 1)}</span>
+                <Ring v={w.future ? 0 : p} max={1} color={w.plan ? "#34d27b" : "#38bdf8"} size={34} stroke={4} track={isT ? "#2f3a34" : "#1d211f"}>
+                  <span className={`text-[11px] font-bold ${isT ? "text-white" : w.future ? "text-neutral-600" : "text-neutral-300"}`}>{Number(w.d.slice(8))}</span>
+                </Ring>
+                <span className={`h-1 w-1 rounded-full ${w.meals ? "bg-o" : "bg-transparent"}`} />
+              </div>
+            );
+          })}
+        </div>
+        <div className="mt-1 flex items-center justify-between px-2 text-[11px] text-neutral-500">
+          <span>
+            <span className="mr-1 inline-block h-1.5 w-1.5 rounded-full bg-g align-middle" />
+            antrenman <span className="ml-2 mr-1 inline-block h-1.5 w-1.5 rounded-full bg-o align-middle" />
+            öğün girildi
+          </span>
+          {streak > 1 && <b className="text-o">🔥 {streak} gün seri</b>}
+        </div>
+      </div>
+
       {!data.thisWeekCheckin && (
-        <button className="card flex w-full items-center justify-between border-o/50 bg-o/5 text-left" onClick={() => go("checkin")}>
-          <div>
-            <b className="text-o">📋 Haftalık check-in zamanı</b>
-            <div className="text-xs text-neutral-400">Kilonu, uykunu ve enerjini antrenörüne bildir.</div>
+        <button className="card flex w-full items-center gap-3 border-o/40 bg-gradient-to-r from-o/15 to-transparent text-left" onClick={() => go("checkin")}>
+          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-o/20 text-o">
+            <IClipboard size={20} />
+          </span>
+          <div className="flex-1">
+            <b>Haftalık check-in zamanı</b>
+            <div className="text-xs text-neutral-400">Kilonu, uykunu ve enerjini 30 saniyede bildir.</div>
           </div>
-          <span className="text-o">›</span>
+          <IChevR size={18} className="text-o" />
         </button>
       )}
 
-      <button className="card block w-full text-left" onClick={() => go("training")}>
-        <div className="mb-2 flex items-center justify-between">
-          <b>🏋️ Bugünün antrenmanı</b>
-          {todays.length > 0 && (
-            <span className={`text-sm font-bold ${done === todays.length ? "text-g" : "text-neutral-300"}`}>
-              {done}/{todays.length}
-            </span>
-          )}
+      <button className="card block w-full text-left active:scale-[.99]" onClick={() => go("meals")}>
+        <div className="mb-3 flex items-center justify-between">
+          <b className="text-[17px]">Bugünkü hedefler</b>
+          <IChevR size={18} className="text-neutral-500" />
+        </div>
+        <div className="flex items-center gap-5">
+          <Rings
+            size={124}
+            stroke={13}
+            rings={[
+              { v: kcal, max: s.HedefKalori, color: kcal > s.HedefKalori * 1.05 ? "#ff8a3d" : "#34d27b" },
+              { v: protein, max: s.HedefProtein, color: "#f472b6" },
+              { v: water, max: wg, color: "#38bdf8" },
+            ]}
+          />
+          <div className="flex-1 space-y-2.5">
+            <Legend color="text-g" label="Kalori" v={`${Math.round(kcal)}`} max={`${s.HedefKalori} kcal`} />
+            <Legend color="text-pink-400" label="Protein" v={`${Math.round(protein)}`} max={`${s.HedefProtein} g`} />
+            <Legend color="text-sky-400" label="Su" v={water.toFixed(1).replace(".0", "")} max={`${wg} L`} />
+          </div>
+        </div>
+      </button>
+
+      <div className="card">
+        <div className="mb-1 flex items-center justify-between">
+          <b className="text-[17px]">Bugünün antrenmanı</b>
+          {todays.length > 0 && <span className={`text-sm font-bold tabular-nums ${done === todays.length ? "text-g" : "text-neutral-400"}`}>{done}/{todays.length}</span>}
         </div>
         {todays.length === 0 ? (
-          <div className="text-sm text-neutral-400">😴 Bugün dinlenme günü. Toparlanmak da antrenmanın parçası!</div>
+          <div className="flex items-center gap-3 py-2 text-sm text-neutral-400">
+            <span className="text-3xl">😴</span> Bugün dinlenme günü. Toparlanmak da antrenmanın parçası!
+          </div>
         ) : (
           <>
-            <Bar v={done} max={todays.length} />
-            <ul className="mt-3 space-y-1 text-sm">
-              {todays.slice(0, 5).map((p) => {
+            <div className="mb-3 text-xs text-neutral-500">
+              {todays.length} hareket · {todays.reduce((a, p) => a + p.Set, 0)} set · ~{Math.max(10, Math.round(todays.reduce((a, p) => a + p.Set * (45 + p.Dinlenme), 0) / 60 / 5) * 5)} dk
+            </div>
+            <Bar v={done} max={todays.length} h="h-1.5" />
+            <ul className="mt-3 space-y-2">
+              {todays.slice(0, 4).map((p) => {
                 const ok = data.workoutLogs.some((l) => l.HareketID === p.ID && l.Tamamlandi);
                 return (
-                  <li key={p.ID} className={`flex justify-between ${ok ? "text-neutral-500 line-through" : ""}`}>
-                    <span>
-                      {ok ? "✅" : "▫️"} {p.HareketAdi}
-                    </span>
-                    <span className="text-xs text-neutral-400">
+                  <li key={p.ID} className="flex items-center gap-2.5 text-sm">
+                    <span className={`grid h-5 w-5 shrink-0 place-items-center rounded-full text-[11px] ${ok ? "bg-g text-black" : "border border-neutral-600"}`}>{ok ? "✓" : ""}</span>
+                    <span className={`flex-1 truncate ${ok ? "text-neutral-500 line-through" : ""}`}>{p.HareketAdi}</span>
+                    <span className="text-xs tabular-nums text-neutral-500">
                       {p.Set}×{p.Tekrar}
                     </span>
                   </li>
                 );
               })}
-              {todays.length > 5 && <li className="text-xs text-neutral-500">+{todays.length - 5} hareket daha</li>}
+              {todays.length > 4 && <li className="pl-7 text-xs text-neutral-500">+{todays.length - 4} hareket daha</li>}
             </ul>
-            <div className="mt-3 text-right text-sm text-g">{done === todays.length ? "Harika, tamamlandı! 🎉" : "Antrenmana başla ›"}</div>
+            <button className={`mt-4 w-full rounded-2xl py-3 font-bold transition active:scale-[.98] ${done === todays.length ? "bg-g/15 text-g" : "bg-g text-black"}`} onClick={() => go("training")}>
+              {done === todays.length ? "Tamamlandı 🎉 Detayları gör" : done ? "Antrenmana devam et" : "Antrenmana başla"}
+            </button>
           </>
         )}
-      </button>
+      </div>
 
-      {isToday && (
-        <button className="card block w-full text-left" onClick={() => go("meals")}>
-          <b className="mb-3 block">🥗 Bugünkü beslenme</b>
-          <div className="flex items-center gap-4">
-            <Ring v={kcal} max={s.HedefKalori} color={kcal > s.HedefKalori * 1.05 ? "#ff8a3d" : "#34d27b"} size={96}>
-              <div className="text-lg font-black">{Math.round(kcal)}</div>
-              <div className="text-[10px] text-neutral-400">/ {s.HedefKalori} kcal</div>
-            </Ring>
-            <div className="flex-1 space-y-3 text-sm">
-              <div>
-                <div className="mb-1 flex justify-between">
-                  <span>Protein</span>
-                  <span className="text-neutral-400">
-                    {Math.round(protein)} / {s.HedefProtein} g
-                  </span>
-                </div>
-                <Bar v={protein} max={s.HedefProtein} color="#f472b6" />
-              </div>
-              <div>
-                <div className="mb-1 flex justify-between">
-                  <span>Su</span>
-                  <span className="text-neutral-400">
-                    {water.toFixed(2)} / {wg} L
-                  </span>
-                </div>
-                <Bar v={water} max={wg} color="#38bdf8" />
-              </div>
-            </div>
-          </div>
-        </button>
-      )}
-
-      <button className="card block w-full text-left" onClick={() => go("booking")}>
-        <div className="flex items-center justify-between">
-          <b>📅 Yaklaşan randevu</b>
-          <span className={`text-xs ${s.KalanDers <= 2 ? "text-o" : "text-neutral-400"}`}>
-            {s.KalanDers}/{s.ToplamDers} ders kaldı
-          </span>
-        </div>
+      <button className="card flex w-full items-center gap-3 text-left active:scale-[.99]" onClick={() => go("booking")}>
         {next ? (
-          <div className="mt-2 flex items-center justify-between">
-            <div>
-              <div className="text-lg font-bold">
-                {prettyDay(next.Tarih)} · {next.Saat}
-              </div>
-              <div className={`text-xs ${next.Durum === "Onayli" ? "text-g" : "text-amber-300"}`}>{next.Durum === "Onayli" ? "✓ Onaylandı" : "⏳ Antrenör onayı bekleniyor"}</div>
-            </div>
+          <div className="w-14 shrink-0 overflow-hidden rounded-xl bg-neutral-800 text-center">
+            <div className="bg-o py-0.5 text-[10px] font-bold uppercase text-black">{MON[Number(next.Tarih.slice(5, 7)) - 1]}</div>
+            <div className="py-1 text-xl font-black">{Number(next.Tarih.slice(8))}</div>
           </div>
         ) : (
-          <div className="mt-2 text-sm text-neutral-400">Planlanmış ders yok. Randevu al ›</div>
+          <span className="grid h-14 w-14 shrink-0 place-items-center rounded-xl bg-neutral-800 text-neutral-400">
+            <ICalendar />
+          </span>
         )}
+        <div className="min-w-0 flex-1">
+          <div className="text-xs text-neutral-500">Sıradaki ders</div>
+          {next ? (
+            <>
+              <b className="block text-[17px]">
+                {prettyDay(next.Tarih)} · {next.Saat}
+              </b>
+              <span className={`text-xs ${next.Durum === "Onayli" ? "text-g" : "text-amber-300"}`}>{next.Durum === "Onayli" ? "✓ Onaylandı" : "⏳ Onay bekleniyor"}</span>
+            </>
+          ) : (
+            <b className="block">Randevu al</b>
+          )}
+          <div className={`text-xs ${s.KalanDers <= 2 ? "text-o" : "text-neutral-500"}`}>
+            Pakette {s.KalanDers}/{s.ToplamDers} ders kaldı
+          </div>
+        </div>
+        <IChevR size={18} className="text-neutral-500" />
       </button>
     </>
+  );
+}
+
+function Legend({ color, label, v, max }: { color: string; label: string; v: string; max: string }) {
+  return (
+    <div>
+      <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-500">{label}</div>
+      <div className="tabular-nums">
+        <b className={`text-lg ${color}`}>{v}</b>
+        <span className="text-xs text-neutral-500"> / {max}</span>
+      </div>
+    </div>
   );
 }
