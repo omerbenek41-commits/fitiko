@@ -1,0 +1,141 @@
+"use client";
+// Ön yüz <-> Google Apps Script Web App iletişimi.
+// İstekler CORS ön kontrolüne (preflight) takılmamak için text/plain gövdeli POST olarak gönderilir.
+import { nowHm, today } from "./date";
+import type { Session } from "./types";
+
+export type Conn = { mode: "remote"; url: string } | { mode: "demo" };
+
+const CONN_KEY = "ptflow:conn";
+const SES_KEY = "ptflow:session";
+const DEMO_KEY = "ptflow:demo";
+const ENV_URL = process.env.NEXT_PUBLIC_API_URL || "";
+
+const read = <T,>(k: string): T | null => {
+  try {
+    const s = localStorage.getItem(k);
+    return s ? (JSON.parse(s) as T) : null;
+  } catch {
+    return null;
+  }
+};
+const write = (k: string, v: unknown) => (v === null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)));
+
+export function getConn(): Conn | null {
+  return read<Conn>(CONN_KEY) || (ENV_URL ? { mode: "remote", url: ENV_URL } : null);
+}
+export function setConn(c: Conn | null) {
+  write(CONN_KEY, c);
+  write(SES_KEY, null);
+  emit();
+}
+export const hasEnvUrl = () => !!ENV_URL;
+
+export const getSession = () => read<Session>(SES_KEY);
+export function setSession(s: Session | null) {
+  write(SES_KEY, s);
+  emit();
+}
+
+const listeners = new Set<() => void>();
+const emit = () => listeners.forEach((l) => l());
+export function onAuthChange(cb: () => void) {
+  listeners.add(cb);
+  return () => void listeners.delete(cb);
+}
+
+// ---------- Demo modu: Code.gs tarayıcıda, taklit Apps Script ortamında çalışır ----------
+type Runtime = { call: (req: any) => any; setup: () => string };
+let demoRt: Promise<Runtime> | null = null;
+
+function demoRuntime() {
+  if (!demoRt) {
+    demoRt = (async () => {
+      const [{ createGasRuntime }, { seedDemo }, src] = await Promise.all([
+        import("./gasMock.mjs"),
+        import("./demoSeed.mjs"),
+        import("../apps-script/Code.gs").then((m) => m.default as string),
+      ]);
+      const fresh = !localStorage.getItem(DEMO_KEY);
+      const rt: Runtime = createGasRuntime(src, {
+        load: () => read(DEMO_KEY),
+        save: (st: unknown) => {
+          try {
+            write(DEMO_KEY, st);
+          } catch {
+            /* depolama dolu: demo verisi kalıcı olmaz */
+          }
+        },
+      });
+      if (fresh) {
+        rt.setup();
+        seedDemo(rt.call);
+      }
+      return rt;
+    })();
+  }
+  return demoRt;
+}
+
+export function resetDemo() {
+  localStorage.removeItem(DEMO_KEY);
+  demoRt = null;
+}
+
+// ---------- Ana çağrı ----------
+export async function api<T = any>(action: string, data: Record<string, unknown> = {}): Promise<T> {
+  const conn = getConn();
+  if (!conn) throw new Error("Sunucu bağlantısı ayarlanmamış.");
+  const s = getSession();
+  const req = {
+    action,
+    data,
+    today: today(),
+    now: nowHm(),
+    token: s?.role === "coach" ? s.token : undefined,
+    code: s?.role === "student" ? s.code : undefined,
+  };
+
+  let res: { ok: boolean; data?: T; error?: string };
+  if (conn.mode === "demo") {
+    const rt = await demoRuntime();
+    await new Promise((r) => setTimeout(r, 120)); // gerçek ağ gecikmesini hafifçe taklit et
+    res = rt.call(req);
+  } else {
+    let r: Response;
+    try {
+      r = await fetch(conn.url, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(req), redirect: "follow" });
+    } catch {
+      throw new Error("Sunucuya ulaşılamadı. İnternet bağlantını kontrol et.");
+    }
+    try {
+      res = await r.json();
+    } catch {
+      throw new Error("Sunucudan geçersiz yanıt geldi. Web App URL'sinin doğru ve erişimin 'Herkes' olduğundan emin ol.");
+    }
+  }
+  if (!res.ok) {
+    const msg = res.error || "Bilinmeyen hata";
+    if (msg.startsWith("AUTH:")) setSession(null);
+    throw new Error(msg.replace(/^AUTH:\s*/, ""));
+  }
+  return res.data as T;
+}
+
+/** Bağlantı testi (Ayarlar / ilk kurulum) */
+export async function ping(url: string) {
+  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ action: "ping" }) });
+  const j = await r.json();
+  if (!j.ok) throw new Error(j.error);
+  return j.data;
+}
+
+/** Code.gs dosyasını indir (kurulum kolaylığı) */
+export async function downloadCodeGs() {
+  const src = (await import("../apps-script/Code.gs")).default as string;
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([src], { type: "text/plain" }));
+  a.download = "Code.gs";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}

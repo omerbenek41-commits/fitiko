@@ -1,7 +1,7 @@
 {
-  "name": "FitTakip",
-  "short_name": "FitTakip",
-  "description": "Çevrimdışı beslenme, antrenman ve gelişim takibi",
+  "name": "PT-Flow",
+  "short_name": "PT-Flow",
+  "description": "Antrenör & öğrenci yönetim sistemi",
   "lang": "tr",
   "start_url": "./",
   "scope": "./",

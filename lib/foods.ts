@@ -92,12 +92,3 @@ export const FOODS: Food[] = DB.map((x) => {
   const [n, k, p, c, f, a, s] = x.split(",");
   return { n, k: +k, p: +p, c: +c, f: +f, a: +a, s: +s };
 });
-
-export const MEALS = ["Kahvaltı", "Öğle yemeği", "Akşam yemeği", "Ara öğün"] as const;
-export const MEAL_ICONS: Record<string, string> = { Kahvaltı: "🍳", "Öğle yemeği": "🥗", "Akşam yemeği": "🍽️", "Ara öğün": "🍎" };
-
-/** Saate göre varsayılan öğün */
-export function guessMeal() {
-  const h = new Date().getHours();
-  return h < 11 ? "Kahvaltı" : h < 16 ? "Öğle yemeği" : h < 21 ? "Akşam yemeği" : "Ara öğün";
-}

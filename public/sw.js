@@ -1,5 +1,6 @@
-// FitTakip service worker: uygulama dosyalarını önbelleğe alır, böylece internet olmadan da açılır.
-const CACHE = "fittakip-v1";
+// PT-Flow service worker: uygulama kabuğunu önbelleğe alır (hızlı açılış, ana ekrana eklenebilir PWA).
+// Google Apps Script API istekleri farklı kaynakta olduğu için önbelleğe alınmaz; veriler her zaman canlıdır.
+const CACHE = "ptflow-v1";
 const CORE = ["./", "./index.html", "./manifest.webmanifest", "./icon.svg"];
 
 self.addEventListener("install", (e) => {
