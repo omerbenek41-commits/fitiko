@@ -3,14 +3,14 @@ import { useEffect, useMemo, useState } from "react";
 import { api, getConn, resetDemo, setConn, setSession } from "@/lib/api";
 import { SHORT, WEEK, ago, longToday, nowHm, prettyDay, today } from "@/lib/date";
 import { STATUS_CLS, STATUS_LABEL, type Appointment, type Availability, type CoachDashboard, type Status } from "@/lib/types";
-import { AsyncButton, BottomNav, Empty, ErrorBox, Field, Loading, Sheet, Spinner, Tabs, run, toast, useLoad } from "../ui";
+import { AsyncButton, BottomNav, Empty, ErrorBox, Field, Loading, Sheet, Spinner, Tabs, run, toast, useCached } from "../ui";
 import StudentDetail from "./StudentDetail";
 import StudentForm from "./StudentForm";
 
 type Tab = "students" | "appts" | "settings";
 
 export default function CoachApp() {
-  const { data, setData, error, loading, reload } = useLoad(() => api<CoachDashboard>("coach.dashboard"), []);
+  const { data, setData, error, loading, reload } = useCached<CoachDashboard>("coach.dashboard");
   const [tab, setTab] = useState<Tab>("students");
   const [open, setOpen] = useState<string | null>(null);
 
@@ -210,11 +210,10 @@ function Appointments({ list, reload, onUpdate }: { list: Appointment[]; reload:
 
   async function set(a: Appointment, status: Status, msg: string) {
     if (status === "Iptal" && !confirm(`${a.AdSoyad} – ${prettyDay(a.Tarih)} ${a.Saat} randevusu iptal edilsin mi?`)) return;
-    const r = await run(() => api<{ KalanDers: number }>("coach.setAppointment", { id: a.RandevuID, status }), msg);
-    if (r) {
-      onUpdate(list.map((x) => (x.RandevuID === a.RandevuID ? { ...x, Durum: status } : x)));
-      reload();
-    }
+    // İyimser: kart hemen yeni durumuna geçer; hata olursa sunucudan tazelenir
+    onUpdate(list.map((x) => (x.RandevuID === a.RandevuID ? { ...x, Durum: status } : x)));
+    await run(() => api<{ KalanDers: number }>("coach.setAppointment", { id: a.RandevuID, status }), msg);
+    reload();
   }
 
   const shown = groups[seg];

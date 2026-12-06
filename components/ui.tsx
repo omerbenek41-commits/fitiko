@@ -1,5 +1,6 @@
 "use client";
 import { ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { cacheKey, load, peek, remember } from "@/lib/api";
 
 export function Ring({ v, max, color, label, size = 84, stroke = 10, children }: { v: number; max: number; color: string; label?: string; size?: number; stroke?: number; children?: ReactNode }) {
   const r = (size - stroke) / 2,
@@ -194,19 +195,25 @@ export async function run<T>(fn: () => Promise<T>, ok?: string): Promise<T | und
 }
 
 // ---------------------------------------------------------------------------
-// Veri yükleme kancası
+// Veri yükleme kancası: önce önbellekteki son veri anında gösterilir, sonra sunucudan tazelenir
 // ---------------------------------------------------------------------------
-export function useLoad<T>(fn: () => Promise<T>, deps: unknown[]) {
-  const [data, setData] = useState<T | null>(null);
+export function useCached<T>(action: string, params: Record<string, unknown> = {}, keepPrevious = false) {
+  const key = cacheKey(action, params);
+  const [data, setData] = useState<T | null>(() => peek<T>(key));
   const [error, setError] = useState("");
-  const [loading, setLoading] = useState(true);
-  const fnRef = useRef(fn);
-  fnRef.current = fn;
-  const reload = useCallback(async (silent = false) => {
+  const [loading, setLoading] = useState(() => !peek(key));
+  const ref = useRef({ action, params, key });
+  ref.current = { action, params, key };
+  const hasData = useRef(!!data);
+  hasData.current = !!data;
+
+  const reload = useCallback(async (silent = true) => {
+    const { action, params, key } = ref.current;
     if (!silent) setLoading(true);
     try {
-      const d = await fnRef.current();
-      setData(d);
+      const r = await load<T>(action, params);
+      if (ref.current.key !== key) return; // bu arada başka ekrana geçildi
+      if (!r.stale || !hasData.current) setData(r.data);
       setError("");
     } catch (e: any) {
       setError(e?.message || String(e));
@@ -214,11 +221,22 @@ export function useLoad<T>(fn: () => Promise<T>, deps: unknown[]) {
       setLoading(false);
     }
   }, []);
+
   useEffect(() => {
+    const cached = peek<T>(key);
+    if (cached || !keepPrevious) setData(cached);
+    setLoading(!cached && !(keepPrevious && hasData.current));
     reload();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, deps);
-  return { data, setData, error, loading, reload };
+  }, [key, reload]);
+
+  // Ekrandaki yerel değişiklikler (ör. kaydedilen program) önbelleğe de yazılır
+  const set = useCallback((d: T) => {
+    setData(d);
+    remember(ref.current.key, d);
+  }, []);
+
+  return { data, setData: set, error, loading, reload };
 }
 
 export function Loading({ text = "Yükleniyor…" }: { text?: string }) {
@@ -304,7 +322,7 @@ export function Field({ label, children, hint }: { label: string; children: Reac
 
 export function BottomNav<T extends string>({ items, value, onChange }: { items: [T, string, string, number?][]; value: T; onChange: (v: T) => void }) {
   return (
-    <nav className="fixed bottom-0 left-0 right-0 z-20 mx-auto max-w-2xl border-t border-neutral-800 bg-neutral-950/95 pb-[env(safe-area-inset-bottom)] pt-1.5 backdrop-blur" style={{ display: "grid", gridTemplateColumns: `repeat(${items.length}, 1fr)` }}>
+    <nav className="fixed bottom-0 left-0 right-0 z-20 mx-auto max-w-2xl border-t border-neutral-800 bg-neutral-950 pb-[env(safe-area-inset-bottom)] pt-1.5" style={{ display: "grid", gridTemplateColumns: `repeat(${items.length}, 1fr)` }}>
       {items.map(([id, ic, l, badge]) => (
         <button key={id} onClick={() => onChange(id)} className={`relative flex flex-col items-center py-1 text-[11px] ${value === id ? "text-g" : "text-neutral-400"}`}>
           <span className={`text-xl transition ${value === id ? "scale-110" : "opacity-70 grayscale"}`}>{ic}</span>
