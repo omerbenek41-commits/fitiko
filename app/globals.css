@@ -59,3 +59,50 @@ input[type="number"] { -moz-appearance: textfield; }
   .chip { @apply rounded-full border border-neutral-700 px-3 py-1 text-sm text-neutral-300; }
   .chip-on { @apply border-g bg-g/15 text-g; }
 }
+
+/* ---------- Açılış ekranı (logo animasyonu) ---------- */
+.splash { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; overflow: hidden; cursor: pointer;
+  background: radial-gradient(70% 55% at 50% 42%, #10201a 0%, #0a0c0b 72%); }
+.splash.out { animation: spl-out .4s ease-in forwards; }
+.splash-glow { position: absolute; width: min(85vw, 480px); aspect-ratio: 1; border-radius: 50%;
+  background: radial-gradient(circle, rgba(52,210,123,.22), rgba(255,138,61,.05) 45%, transparent 70%); filter: blur(22px);
+  animation: spl-glow 2s ease-out both; }
+.splash-stack { position: relative; display: flex; flex-direction: column; align-items: center; }
+.splash-card { position: relative; overflow: hidden; border-radius: 26%; width: min(36vw, 132px); aspect-ratio: 1;
+  box-shadow: 0 26px 60px -22px rgba(0,0,0,.95), 0 0 0 1px rgba(255,255,255,.07), 0 0 60px -10px rgba(52,210,123,.45);
+  animation: spl-card .65s cubic-bezier(.2,.9,.25,1.12) .05s both; }
+.splash-icon { display: block; width: 100%; height: 100%; }
+.splash-icon rect { transform-box: fill-box; transform-origin: center; }
+.sp-bar { animation: spl-bar .5s cubic-bezier(.6,0,.2,1) .35s both; }
+.sp-p1 { animation: spl-plate .5s cubic-bezier(.2,.9,.3,1.35) .7s both; }
+.sp-p2 { animation: spl-plate .45s cubic-bezier(.2,.9,.3,1.35) .85s both; }
+.sp-c { animation: spl-pop .35s cubic-bezier(.2,.9,.3,1.5) 1.05s both; }
+.sp-p1.r { animation-delay: .78s; } .sp-p2.r { animation-delay: .93s; } .sp-c.r { animation-delay: 1.12s; }
+.splash-shine { position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
+  background: linear-gradient(105deg, transparent 35%, rgba(255,255,255,.16) 50%, transparent 65%) no-repeat;
+  background-size: 250% 100%; animation: spl-shine .8s ease-in-out 1.3s both; }
+.splash-word { margin-top: 20px; font-size: 40px; font-weight: 900; letter-spacing: -.03em; line-height: 1; display: flex; }
+.splash-word .w1 { color: #eef2ef; animation: spl-rise .55s cubic-bezier(.2,.9,.25,1) 1.05s both; }
+.splash-word .w2 { color: #34d27b; animation: spl-rise .55s cubic-bezier(.2,.9,.25,1) 1.18s both; }
+.splash-tag { margin: 10px 0 0; font-size: 11.5px; font-weight: 600; letter-spacing: .22em; text-transform: uppercase; color: #8a948f;
+  animation: spl-fade .5s ease-out 1.4s both; }
+.splash-load { margin-top: 22px; width: 96px; height: 3px; border-radius: 3px; background: rgba(255,255,255,.08); overflow: hidden;
+  animation: spl-fade .3s ease-out .2s both; }
+.splash-load i { display: block; width: 100%; height: 100%; border-radius: 3px; background: linear-gradient(90deg, #34d27b, #ff8a3d);
+  transform-origin: left; transform: scaleX(0); animation: spl-load 1.7s cubic-bezier(.4,0,.2,1) .3s both; }
+@keyframes spl-card { 0% { opacity: 0; transform: scale(.7) translateY(12px); } 100% { opacity: 1; transform: none; } }
+@keyframes spl-out { to { opacity: 0; transform: scale(1.04); } }
+@keyframes spl-glow { 0% { opacity: 0; transform: scale(.45); } 55% { opacity: 1; } 100% { opacity: .75; transform: scale(1); } }
+@keyframes spl-bar { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes spl-plate { 0% { opacity: 0; transform: translateY(-60%) scaleY(.6); } 100% { opacity: 1; transform: none; } }
+@keyframes spl-pop { 0% { opacity: 0; transform: scale(0); } 100% { opacity: 1; transform: scale(1); } }
+@keyframes spl-shine { from { background-position: 120% 0; } to { background-position: -20% 0; } }
+@keyframes spl-rise { from { opacity: 0; transform: translateY(14px); filter: blur(4px); } to { opacity: 1; transform: none; filter: blur(0); } }
+@keyframes spl-fade { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes spl-load { to { transform: scaleX(1); } }
+@media (prefers-reduced-motion: reduce) { .splash *, .splash { animation-duration: .01s !important; animation-delay: 0s !important; } }
+
+/* Ekran geçişi: sekme/ekran değişince içerik yumuşakça belirir */
+@keyframes screen-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+.screen-in { animation: screen-in .22s cubic-bezier(.2,.8,.2,1); }
+@media (prefers-reduced-motion: reduce) { .screen-in { animation: none; } }

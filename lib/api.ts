@@ -192,17 +192,17 @@ async function send<T>(action: string, data: Record<string, unknown>): Promise<T
     await new Promise((r) => setTimeout(r, 120)); // gerçek ağ gecikmesini hafifçe taklit et
     res = rt.call(req);
   } else {
-    let r: Response;
-    try {
-      r = await fetch(conn.url, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(req), redirect: "follow" });
-    } catch {
-      throw new Error("Bağlantı kurulamadı. İnternetini kontrol edip tekrar dene.");
-    }
-    try {
-      res = await r.json();
-    } catch {
-      console.error("Fitiko: geçersiz yanıt (Apps Script dağıtımı ve 'Herkes' erişimini kontrol et)", r.status);
-      throw new Error("Şu an bağlanılamıyor. Biraz sonra tekrar dene.");
+    // Okumalar güvenle tekrarlanabilir: ağ hatası, zaman aşımı veya bozuk yanıtta bir kez otomatik yeniden denenir.
+    // Yazmalar tekrarlanmaz (aynı kayıt iki kez eklenmesin).
+    const tries = READS.has(action) ? 2 : 1;
+    for (let i = 0; ; i++) {
+      try {
+        res = await post(conn.url, req, READS.has(action) ? 25000 : 0); // yazmada zaman aşımı yok: sunucuda tamamlanmış bir kayıt "hata" görünmesin
+        break;
+      } catch (e: any) {
+        if (i + 1 >= tries) throw e;
+        await new Promise((r) => setTimeout(r, 700));
+      }
     }
   }
   if (!res.ok) {
@@ -241,6 +241,26 @@ export function warmUp() {
   const c = getConn();
   if (c?.mode !== "remote") return;
   fetch(c.url, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ action: "ping" }), keepalive: true }).catch(() => {});
+}
+
+async function post(url: string, req: unknown, timeoutMs: number): Promise<{ ok: boolean; data?: any; error?: string }> {
+  const ctl = timeoutMs && typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timer = ctl ? setTimeout(() => ctl.abort(), timeoutMs) : null;
+  let r: Response;
+  try {
+    r = await fetch(url, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(req), redirect: "follow", signal: ctl?.signal });
+  } catch (e: any) {
+    if (timer) clearTimeout(timer);
+    throw new Error(e?.name === "AbortError" ? "Sunucu yanıt vermedi. Tekrar dene." : "Bağlantı kurulamadı. İnternetini kontrol edip tekrar dene.");
+  }
+  try {
+    return await r.json();
+  } catch {
+    console.error("Fitiko: geçersiz yanıt (Apps Script dağıtımı ve 'Herkes' erişimini kontrol et)", r.status);
+    throw new Error("Şu an bağlanılamıyor. Biraz sonra tekrar dene.");
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 /** Bağlantı testi (Ayarlar / ilk kurulum) */
