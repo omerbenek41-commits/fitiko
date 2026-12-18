@@ -51,7 +51,7 @@ export default function CoachApp() {
       <main className="pb-24 lg:pb-10 lg:pl-64">
         <div className="mx-auto max-w-2xl lg:max-w-5xl lg:px-4">
           {open ? (
-            <div className="lg:max-w-3xl lg:pt-4">
+            <div key={open} className="screen-in lg:max-w-3xl lg:pt-4">
               <StudentDetail id={open} onBack={() => setOpen(null)} onChanged={() => reload(true)} allAppointments={data?.appointments ?? []} availability={data?.availability ?? []} />
             </div>
           ) : loading && !data ? (
@@ -63,7 +63,7 @@ export default function CoachApp() {
               <ErrorBox text={error} retry={() => reload()} />
             </div>
           ) : (
-            <div className="p-4 lg:py-8">
+            <div key={tab} className="screen-in p-4 lg:py-8">
               {tab === "students" && <Students data={data} onOpen={setOpen} reload={() => reload(true)} goAppts={() => setTab("appts")} />}
               {tab === "appts" && <Appointments data={data} reload={() => reload(true)} onUpdate={(appointments) => setData({ ...data, appointments })} />}
               {tab === "settings" && <Settings data={data} onAvail={(availability) => setData({ ...data, availability })} />}

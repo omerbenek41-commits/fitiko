@@ -78,7 +78,7 @@ export default function StudentApp() {
 
   return (
     <div className="pb-24">
-      <div className="p-4">
+      <div key={tab} className="screen-in p-4">
         {tab === "home" && <Home ctx={ctx} go={setTab} />}
         {tab === "meals" && <Meals ctx={ctx} />}
         {tab === "training" && <Training ctx={ctx} />}
