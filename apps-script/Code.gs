@@ -11,8 +11,8 @@
  */
 
 const CONFIG = {
-  DEFAULT_ADMIN_USER: 'admin', // İlk girişte uygulama kendi kullanıcı adını ve şifreni belirlemeni ister
-  DEFAULT_ADMIN_PASSWORD: '1234',
+  DEFAULT_ADMIN_USER: 'admin', // Varsayılan antrenör girişi: admin / admin123 (Ayarlar → Hesap bilgileri'nden değiştirilebilir)
+  DEFAULT_ADMIN_PASSWORD: 'admin123',
   TOKEN_DAYS: 30,            // Antrenör oturumunun geçerlilik süresi
   BOOKING_DAYS: 14,          // Öğrencinin kaç gün ilerisi için randevu alabileceği
   MAX_LOGIN_FAILS: 5,        // Bu kadar hatalı girişten sonra 5 dk kilit
@@ -73,7 +73,7 @@ function setup() {
   return 'Kurulum tamam. Antrenör kullanıcı adı: ' + c.user + (c.isDefault ? ' / şifre: ' + CONFIG.DEFAULT_ADMIN_PASSWORD : '');
 }
 
-/** Şifreni unutursan düzenleyiciden çalıştır: giriş admin / 1234 olur, ilk girişte yenisini belirlersin. */
+/** Şifreni unutursan düzenleyiciden çalıştır: giriş admin / admin123 olur. */
 function resetAdminLogin() {
   const p = props_();
   ['ADMIN_USER', 'ADMIN_HASH', 'ADMIN_SALT', 'ADMIN_PIN', 'LOGIN_FAILS', 'LOGIN_LOCK_UNTIL'].forEach((k) => p.deleteProperty(k));
@@ -98,6 +98,7 @@ const ACTIONS = {
   'coach.saveStudent': coachSaveStudent_,
   'coach.deleteStudent': coachDeleteStudent_,
   'coach.studentDetail': coachStudentDetail_,
+  'coach.details': coachDetails_,
   'coach.saveProgram': coachSaveProgram_,
   'coach.saveNutrition': coachSaveNutrition_,
   'coach.saveAvailability': coachSaveAvailability_,
@@ -113,10 +114,10 @@ const ACTIONS = {
   'student.cancelAppointment': studentCancelAppointment_,
   'student.checkin': studentCheckin_,
 };
-const READ_ONLY = { 'ping': 1, 'coach.dashboard': 1, 'coach.studentDetail': 1, 'student.dashboard': 1 };
+const READ_ONLY = { 'ping': 1, 'coach.dashboard': 1, 'coach.studentDetail': 1, 'coach.details': 1, 'student.dashboard': 1 };
 
 /** Okuma sonuçları CacheService'te 10 dk tutulur; herhangi bir yazma işlemi DATA_VER'i değiştirip önbelleği geçersiz kılar. */
-const CACHEABLE = { 'coach.dashboard': 1, 'coach.studentDetail': 1, 'student.dashboard': 1 };
+const CACHEABLE = { 'coach.dashboard': 1, 'coach.studentDetail': 1, 'coach.details': 1, 'student.dashboard': 1 };
 const NO_BUMP = { 'ping': 1, 'login': 1 };
 
 function handle_(req) {
@@ -276,6 +277,25 @@ function table_(name) {
   return MEMO_[name];
 }
 
+/** Bir sekmenin satırlarını öğrenciye göre gruplar (istek boyunca bir kez). Her öğrenci için tüm tabloyu
+ *  tekrar tekrar taramak yerine (öğrenci × satır) tek geçişte çalışır; veri büyüdükçe panel hızlı kalır. */
+function byStudent_(name) {
+  const k = '#' + name;
+  if (MEMO_[k]) return MEMO_[k];
+  const idx = {};
+  table_(name).rows.forEach((r) => { (idx[r.OgrenciID] = idx[r.OgrenciID] || []).push(r); });
+  MEMO_[k] = idx;
+  return idx;
+}
+function rowsOf_(name, studentId) { return byStudent_(name)[studentId] || []; }
+
+/** Bir yazmadan sonra istek içi türetilmiş önbellekleri temizle */
+function invalidate_(name) {
+  MEMO_[name] = null;
+  MEMO_['#' + name] = null;
+  MEMO_.__free = null;
+}
+
 function rowOf_(t, obj) { return t.headers.map((h) => (obj[h] === undefined || obj[h] === null ? '' : obj[h])); }
 
 /** Sekmede yeterli satır yoksa ekler (yeni E-Tablo sekmeleri 1000 satırla başlar). */
@@ -295,12 +315,13 @@ function insert_(name, objs) {
   const start = t.sh.getLastRow() + 1;
   ensureRows_(t, start + objs.length - 1);
   t.sh.getRange(start, 1, objs.length, t.headers.length).setValues(objs.map((o) => rowOf_(t, o)));
-  MEMO_[name] = null;
+  invalidate_(name);
 }
 
 function update_(name, obj) {
   const t = table_(name);
   t.sh.getRange(obj._row, 1, 1, t.headers.length).setValues([rowOf_(t, obj)]);
+  MEMO_.__free = null; // nesne yerinde güncellendi; gruplanmış satırlar aynı nesneleri gösterir
 }
 
 function delete_(name, objs) {
@@ -321,7 +342,7 @@ function delete_(name, objs) {
       if (keep.length) t.sh.getRange(2, 1, keep.length, width).setValues(keep);
     }
   }
-  MEMO_[name] = null;
+  invalidate_(name);
 }
 
 function clean_(o) {
@@ -403,39 +424,49 @@ function adminCreds_() {
 
 function checkPassword_(c, password) { return sha256_(c.salt + '|' + String(password || '')) === c.hash; }
 
+/** Giriş. Hız için yanıtta ilk ekranın verisi de (dashboard) döner: uygulama girişten sonra ikinci bir istek beklemez. */
 function login_(d) {
   if (d.role === 'coach') {
-    const p = props_();
-    const lockUntil = Number(p.getProperty('LOGIN_LOCK_UNTIL') || 0);
+    const lockUntil = Number(prop_('LOGIN_LOCK_UNTIL') || 0);
     if (Date.now() < lockUntil) fail_('Çok fazla hatalı deneme. ' + Math.ceil((lockUntil - Date.now()) / 60000) + ' dakika sonra tekrar deneyin.');
     const c = adminCreds_();
     // Eski uygulama sürümleri yalnızca "pin" gönderir
     const user = d.username === undefined ? c.user : normUser_(d.username);
     const pass = d.password === undefined ? d.pin : d.password;
     if (user !== c.user || !checkPassword_(c, pass)) {
-      const fails = Number(p.getProperty('LOGIN_FAILS') || 0) + 1;
-      p.setProperty('LOGIN_FAILS', String(fails));
+      const fails = Number(prop_('LOGIN_FAILS') || 0) + 1;
       if (fails >= CONFIG.MAX_LOGIN_FAILS) {
-        p.setProperty('LOGIN_LOCK_UNTIL', String(Date.now() + 5 * 60000));
-        p.setProperty('LOGIN_FAILS', '0');
+        props_().setProperties({ LOGIN_LOCK_UNTIL: String(Date.now() + 5 * 60000), LOGIN_FAILS: '0' });
+      } else {
+        setProp_('LOGIN_FAILS', fails);
       }
       fail_('Kullanıcı adı veya şifre hatalı.');
     }
-    p.setProperty('LOGIN_FAILS', '0');
     const token = id_('t') + id_('') + id_('');
-    p.setProperty('TOK_' + token, String(Date.now() + CONFIG.TOKEN_DAYS * 86400000));
+    const set = {};
+    set['TOK_' + token] = String(Date.now() + CONFIG.TOKEN_DAYS * 86400000);
+    if (prop_('LOGIN_FAILS') && prop_('LOGIN_FAILS') !== '0') set.LOGIN_FAILS = '0';
+    props_().setProperties(set); // tek yazma çağrısı
     cleanupTokens_();
-    return { role: 'coach', token: token, name: c.user, mustChange: c.isDefault };
+    let dashboard = null;
+    try { dashboard = coachDashboard_(); } catch (e) { /* panel ayrıca yüklenir */ }
+    return { role: 'coach', token: token, name: c.user, mustChange: false, dashboard: dashboard };
   }
   const st = studentByCode_(d.code);
   if (!st) fail_('Erişim kodu bulunamadı. Kodunu antrenörüne sor.');
-  return { role: 'student', code: st.ErisimKodu, name: st.AdSoyad, id: st.ID };
+  let dashboard = null;
+  try { dashboard = studentDashboard_({}, { student: st }); } catch (e) { /* panel ayrıca yüklenir */ }
+  return { role: 'student', code: st.ErisimKodu, name: st.AdSoyad, id: st.ID, dashboard: dashboard };
 }
 
+/** Süresi dolmuş oturum anahtarlarını siler (istek başındaki özellik kopyasından; ek okuma yapmaz) */
 function cleanupTokens_() {
+  if (!PSNAP_) PSNAP_ = props_().getProperties();
+  const now = Date.now();
+  const dead = Object.keys(PSNAP_).filter((k) => k.indexOf('TOK_') === 0 && Number(PSNAP_[k]) < now);
+  if (!dead.length) return;
   const p = props_();
-  const all = p.getProperties();
-  Object.keys(all).forEach((k) => { if (k.indexOf('TOK_') === 0 && Number(all[k]) < Date.now()) p.deleteProperty(k); });
+  dead.forEach((k) => { p.deleteProperty(k); delete PSNAP_[k]; });
 }
 
 function requireCoach_(token) {
@@ -464,7 +495,6 @@ function coachChangeCredentials_(d) {
   if (!/^[a-z0-9çğıöşü._-]{3,30}$/.test(user)) fail_('Kullanıcı adı 3-30 karakter olmalı (harf, rakam, . _ -). Boşluk kullanma.');
   const pass = String(d.newPassword || '');
   if (pass.length < 6) fail_('Yeni şifre en az 6 karakter olmalı.');
-  if (pass === CONFIG.DEFAULT_ADMIN_PASSWORD) fail_('Varsayılan şifreyi kullanamazsın.');
   const salt = id_('s') + id_('');
   const p = props_();
   setProp_('ADMIN_USER', user);
@@ -483,16 +513,36 @@ function coachChangeCredentials_(d) {
 
 function publicStudent_(s) { return clean_(s); }
 
+/** Öğrencinin bugünkü durumu + son 7 günün uyum özeti (antrenör paneli ve "Dikkat gerektirenler" için) */
 function studentStatus_(st, today) {
   const dayName = dayName_(today);
-  const plan = table_('AntrenmanProgramlari').rows.filter((r) => r.OgrenciID === st.ID && r.Gun === dayName);
-  const logs = table_('AntrenmanKayitlari').rows.filter((r) => r.OgrenciID === st.ID && r.Tarih === today && r.Tamamlandi);
-  const meals = table_('OgunKayitlari').rows.filter((r) => r.OgrenciID === st.ID && r.Tarih === today);
+  const program = rowsOf_('AntrenmanProgramlari', st.ID);
+  const allLogs = rowsOf_('AntrenmanKayitlari', st.ID);
+  const allMeals = rowsOf_('OgunKayitlari', st.ID);
+  const plan = program.filter((r) => r.Gun === dayName);
+  const logs = allLogs.filter((r) => r.Tarih === today && r.Tamamlandi);
+  const meals = allMeals.filter((r) => r.Tarih === today);
   const food = meals.filter((m) => m.OgunTipi !== 'Su');
   let last = '';
-  table_('OgunKayitlari').rows.forEach((r) => { if (r.OgrenciID === st.ID && r.Zaman > last) last = r.Zaman; });
-  table_('AntrenmanKayitlari').rows.forEach((r) => { if (r.OgrenciID === st.ID && r.Zaman > last) last = r.Zaman; });
-  table_('GelisimLog').rows.forEach((r) => { if (r.OgrenciID === st.ID && r.Tarih > last) last = r.Tarih; });
+  allMeals.forEach((r) => { if (r.Zaman > last) last = r.Zaman; });
+  allLogs.forEach((r) => { if (r.Zaman > last) last = r.Zaman; });
+  const checkins = rowsOf_('GelisimLog', st.ID);
+  checkins.forEach((r) => { if (r.Tarih > last) last = r.Tarih; });
+
+  // Son 7 gün (dünden geriye; bugün henüz bitmediği için uyumu düşürmesin): planlanan / tamamlanan hareket,
+  // öğün girilen gün sayısı
+  const from = addDays_(today, -7), to = addDays_(today, -1);
+  const perDay = {};
+  program.forEach((p) => { perDay[p.Gun] = (perDay[p.Gun] || 0) + 1; });
+  const ids = {};
+  program.forEach((p) => { ids[p.ID] = 1; });
+  let plan7 = 0;
+  for (let i = 0; i < 7; i++) plan7 += perDay[dayName_(addDays_(from, i))] || 0;
+  const done7 = allLogs.filter((r) => r.Tamamlandi && ids[r.HareketID] && r.Tarih >= from && r.Tarih <= to).length;
+  const mealDays = {};
+  allMeals.forEach((r) => { if (r.OgunTipi !== 'Su' && r.Tarih >= from && r.Tarih <= to) mealDays[r.Tarih] = 1; });
+  const ws = weekStart_(today);
+  const lastCheckin = checkins.reduce((m, r) => (r.Tarih > m ? r.Tarih : m), '');
   return {
     planCount: plan.length,
     doneCount: logs.filter((l) => plan.some((p) => p.ID === l.HareketID)).length,
@@ -501,6 +551,11 @@ function studentStatus_(st, today) {
     protein: food.reduce((s, m) => s + m.Protein, 0),
     water: Math.max(0, meals.reduce((s, m) => s + m.SuLitre, 0)),
     lastActivity: last,
+    plan7: plan7,
+    done7: Math.min(done7, plan7),
+    mealDays7: Object.keys(mealDays).length,
+    checkinThisWeek: lastCheckin >= ws,
+    lastCheckin: lastCheckin,
   };
 }
 
@@ -518,8 +573,12 @@ function availability_() {
     .map((r) => ({ Gun: r.Gun, Baslangic: r.Baslangic, Bitis: r.Bitis, SlotDakika: r.SlotDakika || 60 }));
 }
 
-/** Önümüzdeki günlerin boş randevu saatleri: { "2026-12-07": ["09:00","10:00"], ... } */
+/** Önümüzdeki günlerin boş randevu saatleri: { "2026-12-07": ["09:00","10:00"], ... } (istek içinde bir kez hesaplanır) */
 function freeSlots_() {
+  if (!MEMO_.__free) MEMO_.__free = computeFreeSlots_();
+  return MEMO_.__free;
+}
+function computeFreeSlots_() {
   const today = today_(), now = now_(), last = addDays_(today, CONFIG.BOOKING_DAYS);
   const alive = {};
   table_('Ogrenciler').rows.forEach((s) => { alive[s.ID] = 1; });
@@ -655,8 +714,21 @@ function coachDeleteStudent_(d) {
 function coachStudentDetail_(d) {
   const st = table_('Ogrenciler').rows.find((r) => r.ID === d.id);
   if (!st) fail_('Öğrenci bulunamadı.');
+  return studentDetail_(st);
+}
+
+/** Birden çok öğrencinin detayı tek istekte (antrenör panelinde arka planda ön yükleme için) */
+function coachDetails_(d) {
+  const want = {};
+  (d.ids || []).slice(0, 30).forEach((id) => { want[id] = 1; });
+  const out = {};
+  table_('Ogrenciler').rows.forEach((st) => { if (want[st.ID]) out[st.ID] = studentDetail_(st); });
+  return out;
+}
+
+function studentDetail_(st) {
   const today = today_(), from = addDays_(today, -13);
-  const mine = (name) => table_(name).rows.filter((r) => r.OgrenciID === st.ID);
+  const mine = (name) => rowsOf_(name, st.ID);
   return {
     student: publicStudent_(st),
     durum: studentStatus_(st, today),
@@ -775,7 +847,7 @@ function coachCreateAppointment_(d) {
 function studentDashboard_(d, ctx) {
   const st = ctx.student, today = today_();
   const date = isYmd_(d.date) ? d.date : today;
-  const mine = (name) => table_(name).rows.filter((r) => r.OgrenciID === st.ID);
+  const mine = (name) => rowsOf_(name, st.ID);
   const progress = mine('GelisimLog').map(clean_).sort((a, b) => a.Tarih.localeCompare(b.Tarih));
   const ws = weekStart_(today);
   return {
@@ -860,7 +932,7 @@ function studentRequestAppointment_(d, ctx) {
 /** Saati gelmemiş, onay bekleyen veya onaylı randevular */
 function upcomingActive_(studentId) {
   const today = today_(), now = now_();
-  return table_('Randevular').rows.filter((r) => r.OgrenciID === studentId && (r.Durum === 'Bekliyor' || r.Durum === 'Onayli') &&
+  return rowsOf_('Randevular', studentId).filter((r) => (r.Durum === 'Bekliyor' || r.Durum === 'Onayli') &&
     (r.Tarih > today || (r.Tarih === today && r.Saat >= now)));
 }
 
@@ -868,7 +940,7 @@ function upcomingActive_(studentId) {
 function bookingState_(st, appt) {
   return {
     appointment: clean_(appt),
-    appointments: table_('Randevular').rows.filter((r) => r.OgrenciID === st.ID).map(clean_).sort((a, b) => (a.Tarih + a.Saat).localeCompare(b.Tarih + b.Saat)),
+    appointments: rowsOf_('Randevular', st.ID).map(clean_).sort((a, b) => (a.Tarih + a.Saat).localeCompare(b.Tarih + b.Saat)),
     freeSlots: freeSlots_(),
     student: publicStudent_(st),
   };
@@ -916,8 +988,8 @@ function studentCheckin_(d, ctx) {
 /** Her hareketin, verilen günden önceki son kaydı (öğrenci "geçen sefer"i görsün) */
 function lastLogs_(studentId, date) {
   const out = {};
-  table_('AntrenmanKayitlari').rows.forEach((r) => {
-    if (r.OgrenciID !== studentId || r.Tarih >= date || !r.Agirlik) return;
+  rowsOf_('AntrenmanKayitlari', studentId).forEach((r) => {
+    if (r.Tarih >= date || !r.Agirlik) return;
     const cur = out[r.HareketID];
     if (!cur || r.Tarih > cur.Tarih) out[r.HareketID] = { Tarih: r.Tarih, Agirlik: r.Agirlik };
   });
@@ -929,14 +1001,14 @@ function recentDays_(studentId, today, n) {
   const from = addDays_(today, -(n - 1));
   const out = {};
   for (let i = 0; i < n; i++) out[addDays_(from, i)] = { kcal: 0, meals: 0, water: 0, done: 0 };
-  table_('OgunKayitlari').rows.forEach((r) => {
-    const o = r.OgrenciID === studentId && out[r.Tarih];
+  rowsOf_('OgunKayitlari', studentId).forEach((r) => {
+    const o = out[r.Tarih];
     if (!o) return;
     if (r.OgunTipi === 'Su') o.water += r.SuLitre;
     else { o.kcal += r.Kalori; o.meals += 1; }
   });
-  table_('AntrenmanKayitlari').rows.forEach((r) => {
-    const o = r.OgrenciID === studentId && r.Tamamlandi && out[r.Tarih];
+  rowsOf_('AntrenmanKayitlari', studentId).forEach((r) => {
+    const o = r.Tamamlandi && out[r.Tarih];
     if (o) o.done += 1;
   });
   Object.keys(out).forEach((k) => { out[k].water = Math.max(0, Math.round(out[k].water * 100) / 100); });

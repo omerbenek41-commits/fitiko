@@ -14,7 +14,7 @@ export const viewport: Viewport = { width: "device-width", initialScale: 1, view
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="tr">
-      <body className="mx-auto max-w-2xl">
+      <body>
         <div className="statusbar-shield" aria-hidden />
         {children}
         <SW />

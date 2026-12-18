@@ -42,6 +42,12 @@ input[type="number"] { -moz-appearance: textfield; }
 @keyframes pop { 0% { transform: scale(.6); } 60% { transform: scale(1.15); } 100% { transform: scale(1); } }
 .pop { animation: pop .3s ease-out; }
 .tabular-nums { font-variant-numeric: tabular-nums; }
+/* Yükleme iskeleti parıltısı */
+@keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+.skel { background: linear-gradient(90deg, #171a19 25%, #222725 50%, #171a19 75%); background-size: 200% 100%; animation: shimmer 1.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .skel { animation: none; } }
+/* Giriş ekranı arka plan ışığı */
+.hero-glow { background: radial-gradient(60% 45% at 50% 0%, rgba(52, 210, 123, .16), transparent 70%), radial-gradient(40% 35% at 90% 100%, rgba(255, 138, 61, .08), transparent 70%); }
 
 @layer components {
   .card { @apply mb-3 rounded-[22px] border border-white/[0.06] bg-neutral-900 p-4; }

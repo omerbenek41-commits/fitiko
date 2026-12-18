@@ -1,14 +1,14 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
-import { api, getConn, resetDemo, setSession } from "@/lib/api";
+import { ReactNode, useEffect, useMemo, useState } from "react";
+import { api, getConn, prefetchDetails, resetDemo, setSession } from "@/lib/api";
 import { SHORT, WEEK, ago, longToday, nowHm, prettyDay, today } from "@/lib/date";
-import { STATUS_CLS, STATUS_LABEL, type Appointment, type Availability, type CoachDashboard, type Status } from "@/lib/types";
-import { AsyncButton, BottomNav, Empty, ErrorBox, Field, Loading, Sheet, Spinner, Tabs, run, toast, useCached } from "../ui";
+import { STATUS_CLS, STATUS_LABEL, type Appointment, type Availability, type CoachDashboard, type Status, type StudentRow, type StudentStatus } from "@/lib/types";
+import { AsyncButton, BottomNav, Empty, ErrorBox, Field, Ring, Sheet, Skeleton, Spinner, Tabs, run, toast, useCached } from "../ui";
 import StudentDetail from "./StudentDetail";
 import StudentForm from "./StudentForm";
 import NewAppointment, { initials } from "./NewAppointment";
 import { MonthCalendar, type Dot } from "../Calendar";
-import { ICalendar, IPlus, ISettings, IUsers } from "../icons";
+import { IAlert, IBolt, ICalendar, IChevR, IClock, IDrop, IDumbbell, IFood, ILogout, IPlus, ISearch, ISettings, ITicket, ITrend, IUsers } from "../icons";
 
 type Tab = "students" | "appts" | "settings";
 
@@ -26,149 +26,311 @@ export default function CoachApp() {
     document.addEventListener("visibilitychange", f);
     return () => document.removeEventListener("visibilitychange", f);
   }, [reload]);
+  // Öğrenci detaylarını arka planda tek istekte önceden yükle: karta dokununca ekran beklemeden açılır
+  const ids = data?.students.map((s) => s.ID).join(",") ?? "";
+  useEffect(() => {
+    if (!ids) return;
+    const t = setTimeout(() => prefetchDetails(ids.split(",")), 800);
+    return () => clearTimeout(t);
+  }, [ids]);
 
   const pending = data?.appointments.filter((a) => a.Durum === "Bekliyor").length ?? 0;
-  const demo = getConn()?.mode === "demo";
-
-  // İlk girişte (varsayılan admin / 1234) kendi kullanıcı adını ve şifreni belirlemen istenir
-  if (data?.credsDefault && !demo)
-    return (
-      <div className="p-4">
-        <div className="mb-4 mt-6 text-center">
-          <div className="mb-2 text-4xl">🔐</div>
-          <h1 className="text-2xl font-extrabold">Hesabını oluştur</h1>
-          <p className="mt-1 text-sm text-neutral-400">Varsayılan giriş bilgileri (admin / 1234) herkesçe bilinir. Devam etmeden önce kendi kullanıcı adını ve şifreni belirle.</p>
-        </div>
-        <AccountForm forced onDone={() => reload()} />
-        <button className="mt-4 w-full text-center text-xs text-neutral-500 underline" onClick={() => setSession(null)}>
-          Çıkış yap
-        </button>
-      </div>
-    );
+  const nav: [Tab, ReactNode, string, number?][] = [
+    ["students", <IUsers key="s" />, "Öğrenciler"],
+    ["appts", <ICalendar key="a" />, "Randevular", pending],
+    ["settings", <ISettings key="t" />, "Ayarlar"],
+  ];
+  const go = (t: Tab) => {
+    setOpen(null);
+    setTab(t);
+  };
 
   return (
-    <div className="pb-24">
-      {open ? (
-        <StudentDetail id={open} onBack={() => setOpen(null)} onChanged={() => reload(true)} allAppointments={data?.appointments ?? []} availability={data?.availability ?? []} />
-      ) : loading && !data ? (
-        <Loading />
-      ) : !data ? (
-        <div className="p-4">
-          <ErrorBox text={error} retry={() => reload()} />
+    <div className="min-h-dvh">
+      <Sidebar items={nav} value={open ? "students" : tab} onChange={go} username={data?.username} />
+      <main className="pb-24 lg:pb-10 lg:pl-64">
+        <div className="mx-auto max-w-2xl lg:max-w-5xl lg:px-4">
+          {open ? (
+            <div className="lg:max-w-3xl lg:pt-4">
+              <StudentDetail id={open} onBack={() => setOpen(null)} onChanged={() => reload(true)} allAppointments={data?.appointments ?? []} availability={data?.availability ?? []} />
+            </div>
+          ) : loading && !data ? (
+            <div className="p-4 lg:py-8">
+              <Skeleton />
+            </div>
+          ) : !data ? (
+            <div className="p-4 lg:py-8">
+              <ErrorBox text={error} retry={() => reload()} />
+            </div>
+          ) : (
+            <div className="p-4 lg:py-8">
+              {tab === "students" && <Students data={data} onOpen={setOpen} reload={() => reload(true)} goAppts={() => setTab("appts")} />}
+              {tab === "appts" && <Appointments data={data} reload={() => reload(true)} onUpdate={(appointments) => setData({ ...data, appointments })} />}
+              {tab === "settings" && <Settings data={data} onAvail={(availability) => setData({ ...data, availability })} />}
+            </div>
+          )}
         </div>
-      ) : (
-        <div className="p-4">
-          {tab === "students" && <Students data={data} onOpen={setOpen} reload={() => reload(true)} goAppts={() => setTab("appts")} />}
-          {tab === "appts" && <Appointments data={data} reload={() => reload(true)} onUpdate={(appointments) => setData({ ...data, appointments })} />}
-          {tab === "settings" && <Settings data={data} onAvail={(availability) => setData({ ...data, availability })} />}
-        </div>
-      )}
-      <BottomNav<Tab>
-        value={tab}
-        onChange={(t) => {
-          setOpen(null);
-          setTab(t);
-        }}
-        items={[
-          ["students", <IUsers key="s" />, "Öğrenciler"],
-          ["appts", <ICalendar key="a" />, "Randevular", pending],
-          ["settings", <ISettings key="t" />, "Ayarlar"],
-        ]}
-      />
+      </main>
+      <BottomNav<Tab> className="lg:hidden" value={tab} onChange={go} items={nav} />
     </div>
+  );
+}
+
+/** Masaüstü (geniş ekran) sol menü */
+function Sidebar({ items, value, onChange, username }: { items: [Tab, ReactNode, string, number?][]; value: Tab; onChange: (t: Tab) => void; username?: string }) {
+  const demo = getConn()?.mode === "demo";
+  return (
+    <aside className="fixed inset-y-0 left-0 z-20 hidden w-64 flex-col border-r border-white/[0.06] bg-[#0a0c0b] px-4 py-6 lg:flex">
+      <div className="mb-8 flex items-center gap-2.5 px-2">
+        <img src="./icon.svg" alt="" width={36} height={36} className="h-9 w-9 rounded-[22%] ring-1 ring-white/10" />
+        <div className="text-xl font-black tracking-tight">
+          Fiti<span className="text-g">ko</span>
+        </div>
+        {demo && <span className="ml-auto rounded-full bg-o/15 px-2 py-0.5 text-[10px] font-bold uppercase text-o">Demo</span>}
+      </div>
+      <nav className="space-y-1">
+        {items.map(([id, ic, label, badge]) => (
+          <button
+            key={id}
+            onClick={() => onChange(id)}
+            aria-current={value === id ? "page" : undefined}
+            className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-[15px] font-semibold transition ${value === id ? "bg-g/10 text-g" : "text-neutral-400 hover:bg-white/[0.04] hover:text-neutral-200"}`}
+          >
+            {ic}
+            <span className="flex-1 text-left">{label}</span>
+            {!!badge && <span className="min-w-[22px] rounded-full bg-o px-1.5 text-center text-xs font-bold leading-[22px] text-black">{badge}</span>}
+          </button>
+        ))}
+      </nav>
+      <div className="mt-auto flex items-center gap-3 rounded-2xl border border-white/[0.06] bg-neutral-900 p-3">
+        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-gradient-to-br from-g to-emerald-700 font-black text-black">{(username || "A").charAt(0).toLocaleUpperCase("tr")}</span>
+        <div className="min-w-0 flex-1">
+          <b className="block truncate text-sm">{username || "Antrenör"}</b>
+          <span className="text-xs text-neutral-500">Antrenör</span>
+        </div>
+        <button className="grid h-8 w-8 place-items-center rounded-lg text-neutral-400 hover:bg-white/5 hover:text-white" onClick={() => confirm("Çıkış yapılsın mı?") && setSession(null)} aria-label="Çıkış yap" title="Çıkış yap">
+          <ILogout size={18} />
+        </button>
+      </div>
+    </aside>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Öğrenciler: özet, dikkat gerektirenler, öğrenci kartları
+// ---------------------------------------------------------------------------
+
+const HUES = [152, 24, 200, 280, 330, 45, 175, 260];
+/** İsme göre sabit avatar rengi */
+export function avatarStyle(name: string) {
+  let h = 0;
+  for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  const hue = HUES[h % HUES.length];
+  return { background: `hsl(${hue} 45% 16%)`, color: `hsl(${hue} 75% 62%)` };
+}
+
+function greeting() {
+  const h = new Date().getHours();
+  return h < 5 ? "İyi geceler" : h < 12 ? "Günaydın" : h < 18 ? "İyi günler" : "İyi akşamlar";
+}
+
+function daysSince(stamp: string) {
+  if (!stamp) return Infinity;
+  const t = stamp.length === 10 ? new Date(stamp + "T12:00").getTime() : new Date(stamp).getTime();
+  return isFinite(t) ? Math.floor((Date.now() - t) / 864e5) : Infinity;
+}
+
+/** Son 7 gün antrenman uyumu (0-1); veri yoksa null */
+export function compliance(d: StudentStatus) {
+  return d.plan7 ? Math.min(1, (d.done7 ?? 0) / d.plan7) : null;
+}
+
+type Reason = { text: string; tone: "red" | "o" | "amber" };
+/** Rakip uygulamalardaki "Dikkat gerektirenler" mantığı: paket bitiyor, uzun süredir aktivite yok, düşük uyum, check-in eksik */
+function reasons(s: StudentRow, t: string): Reason[] {
+  const d = s.durum;
+  const out: Reason[] = [];
+  if (s.KalanDers <= 2) out.push({ text: s.KalanDers <= 0 ? "Paket bitti" : `Pakette ${s.KalanDers} ders`, tone: "o" });
+  const idle = daysSince(d.lastActivity);
+  const isNew = s.KayitTarihi && daysSince(s.KayitTarihi) < 3;
+  if (idle >= 3 && !(isNew && idle === Infinity)) out.push({ text: idle === Infinity ? "Hiç kayıt girmedi" : `${idle} gündür kayıt yok`, tone: "red" });
+  const c = compliance(d);
+  if (c !== null && (d.plan7 ?? 0) >= 3 && c < 0.5 && idle < 3) out.push({ text: `Antrenman uyumu %${Math.round(c * 100)}`, tone: "amber" });
+  const wd = (new Date(t + "T12:00").getDay() + 6) % 7; // 0 = Pazartesi
+  if (d.checkinThisWeek === false && wd >= 3 && !isNew) out.push({ text: "Check-in yok", tone: "amber" });
+  return out;
+}
+const TONE: Record<Reason["tone"], string> = { red: "bg-red-500/12 text-red-400", o: "bg-o/15 text-o", amber: "bg-amber-400/12 text-amber-300" };
+
+function Kpi({ icon, value, label, tone = "", onClick }: { icon: ReactNode; value: ReactNode; label: string; tone?: string; onClick?: () => void }) {
+  const cls = "flex items-center gap-3 rounded-[18px] border border-white/[0.06] bg-neutral-900 p-3 text-left transition active:scale-[.98]";
+  const body = (
+    <>
+      <span className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white/[0.04] ${tone || "text-neutral-300"}`}>{icon}</span>
+      <div className="min-w-0">
+        <div className={`text-[22px] font-black leading-none tabular-nums ${tone}`}>{value}</div>
+        <div className="mt-1 truncate text-[11.5px] text-neutral-400">{label}</div>
+      </div>
+    </>
+  );
+  return onClick ? (
+    <button className={cls} onClick={onClick}>
+      {body}
+    </button>
+  ) : (
+    <div className={cls}>{body}</div>
   );
 }
 
 function Students({ data, onOpen, reload, goAppts }: { data: CoachDashboard; onOpen: (id: string) => void; reload: () => void; goAppts: () => void }) {
   const [q, setQ] = useState("");
+  const [filter, setFilter] = useState<"all" | "attention" | "active">("all");
   const [adding, setAdding] = useState(false);
   const t = today();
-  const list = data.students.filter((s) => s.AdSoyad.toLocaleLowerCase("tr").includes(q.toLocaleLowerCase("tr")) || s.ErisimKodu.includes(q.toUpperCase()));
-  const todays = data.appointments.filter((a) => a.Tarih === t && (a.Durum === "Onayli" || a.Durum === "Bekliyor"));
+  const todays = data.appointments.filter((a) => a.Tarih === t && (a.Durum === "Onayli" || a.Durum === "Bekliyor")).sort((a, b) => a.Saat.localeCompare(b.Saat));
   const pending = data.appointments.filter((a) => a.Durum === "Bekliyor").length;
-  const active = data.students.filter((s) => s.durum.mealCount > 0 || s.durum.doneCount > 0).length;
+  const isActive = (s: StudentRow) => s.durum.mealCount > 0 || s.durum.doneCount > 0 || s.durum.water > 0;
+  const active = data.students.filter(isActive).length;
+  const why = useMemo(() => new Map(data.students.map((s) => [s.ID, reasons(s, t)])), [data.students, t]);
+  const attention = data.students.filter((s) => why.get(s.ID)!.length).sort((a, b) => why.get(b.ID)!.length - why.get(a.ID)!.length);
+  const comps = data.students.map((s) => compliance(s.durum)).filter((c): c is number => c !== null);
+  const avg = comps.length ? Math.round((comps.reduce((a, c) => a + c, 0) / comps.length) * 100) : null;
+
+  const ql = q.toLocaleLowerCase("tr");
+  const list = data.students
+    .filter((s) => (filter === "attention" ? why.get(s.ID)!.length > 0 : filter === "active" ? isActive(s) : true))
+    .filter((s) => s.AdSoyad.toLocaleLowerCase("tr").includes(ql) || s.ErisimKodu.includes(q.toUpperCase()));
 
   return (
     <>
-      <div className="mb-4 flex items-center justify-between gap-3">
+      <div className="mb-5 flex items-center justify-between gap-3">
         <div>
           <div className="text-[13px] font-semibold uppercase tracking-wide text-neutral-500">{longToday()}</div>
-          <h1 className="h-title">Merhaba Hocam 👋</h1>
+          <h1 className="h-title">{greeting()} Hocam</h1>
         </div>
-        <button className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-g text-black active:scale-90" onClick={() => setAdding(true)} aria-label="Öğrenci ekle">
+        <button className="flex h-11 shrink-0 items-center gap-2 rounded-full bg-g px-3 font-bold text-black transition active:scale-95 lg:px-5" onClick={() => setAdding(true)} aria-label="Öğrenci ekle">
           <IPlus />
+          <span className="hidden lg:inline">Öğrenci ekle</span>
         </button>
       </div>
 
-
-      <div className="mb-3 grid grid-cols-3 gap-2 text-center">
-        <div className="card mb-0 p-3">
-          <div className="text-2xl font-black">{data.students.length}</div>
-          <div className="text-[11px] text-neutral-400">öğrenci</div>
-        </div>
-        <div className="card mb-0 p-3">
-          <div className="text-2xl font-black text-g">{active}</div>
-          <div className="text-[11px] text-neutral-400">bugün aktif</div>
-        </div>
-        <button className="card mb-0 p-3" onClick={goAppts}>
-          <div className={`text-2xl font-black ${pending ? "text-o" : ""}`}>{pending}</div>
-          <div className="text-[11px] text-neutral-400">bekleyen talep</div>
-        </button>
+      <div className="mb-3 grid grid-cols-2 gap-2 lg:grid-cols-4 lg:gap-3">
+        <Kpi icon={<IUsers size={20} />} value={data.students.length} label="öğrenci" />
+        <Kpi icon={<IBolt size={20} />} value={`${active}/${data.students.length}`} label="bugün aktif" tone={active ? "text-g" : ""} />
+        <Kpi icon={<ICalendar size={20} />} value={pending} label="bekleyen talep" tone={pending ? "text-o" : ""} onClick={goAppts} />
+        {avg !== null ? (
+          <Kpi icon={<ITrend size={20} />} value={`%${avg}`} label="ortalama uyum" tone={avg >= 70 ? "text-g" : avg >= 50 ? "text-amber-300" : "text-red-400"} />
+        ) : (
+          <Kpi icon={<IClock size={20} />} value={todays.length} label="bugünkü ders" />
+        )}
       </div>
 
-      {todays.length > 0 && (
-        <div className="card">
-          <b className="mb-2 block text-sm">📅 Bugünkü dersler</b>
-          {todays.map((a) => (
-            <div key={a.RandevuID} className="flex justify-between py-1 text-sm">
-              <span>
-                <b className="font-mono">{a.Saat}</b> {a.AdSoyad}
-              </span>
-              <span className={`rounded-full px-2 py-0.5 text-xs ${STATUS_CLS[a.Durum]}`}>{STATUS_LABEL[a.Durum]}</span>
+      <div className={attention.length > 0 && todays.length > 0 ? "lg:grid lg:grid-cols-2 lg:gap-3" : ""}>
+        {attention.length > 0 && (
+          <div className="card lg:mb-0">
+            <div className="mb-2 flex items-center justify-between">
+              <b className="flex items-center gap-2 text-[15px]">
+                <span className="grid h-7 w-7 place-items-center rounded-lg bg-o/15 text-o">
+                  <IAlert size={16} />
+                </span>
+                Dikkat gerektirenler
+              </b>
+              <span className="text-xs text-neutral-500">{attention.length} öğrenci</span>
             </div>
-          ))}
-        </div>
-      )}
+            <ul className="-mx-1">
+              {attention.slice(0, 4).map((s) => (
+                <li key={s.ID}>
+                  <button className="flex w-full items-center gap-3 rounded-xl px-1 py-2 text-left transition hover:bg-white/[0.03] active:scale-[.99]" onClick={() => onOpen(s.ID)}>
+                    <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-xs font-black" style={avatarStyle(s.AdSoyad)}>
+                      {initials(s.AdSoyad)}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <b className="block truncate text-sm">{s.AdSoyad}</b>
+                      <div className="mt-0.5 flex flex-wrap gap-1">
+                        {why.get(s.ID)!.map((r) => (
+                          <span key={r.text} className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${TONE[r.tone]}`}>
+                            {r.text}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                    <IChevR size={16} className="shrink-0 text-neutral-600" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+            {attention.length > 4 && (
+              <button className="mt-1 w-full text-center text-xs font-semibold text-g" onClick={() => setFilter("attention")}>
+                Tümünü gör ({attention.length})
+              </button>
+            )}
+          </div>
+        )}
 
-      {data.students.length > 4 && <input className="inp mb-3" placeholder="🔍 İsim veya kod ara" value={q} onChange={(e) => setQ(e.target.value)} />}
-      {data.students.length === 0 && (
-        <div className="card py-8 text-center">
-          <div className="mb-2 text-4xl">👥</div>
-          <p className="mb-4 text-sm text-neutral-400">Henüz öğrenci yok. İlk öğrencini ekleyerek başla.</p>
+        {todays.length > 0 && (
+          <div className="card lg:mb-0">
+            <div className="mb-2 flex items-center justify-between">
+              <b className="flex items-center gap-2 text-[15px]">
+                <span className="grid h-7 w-7 place-items-center rounded-lg bg-g/15 text-g">
+                  <ICalendar size={16} />
+                </span>
+                Bugünkü dersler
+              </b>
+              <button className="text-xs font-semibold text-g" onClick={goAppts}>
+                Takvim
+              </button>
+            </div>
+            {todays.map((a) => (
+              <div key={a.RandevuID} className="flex items-center gap-3 border-t border-white/[0.04] py-2 text-sm first:border-0">
+                <b className="w-12 font-mono tabular-nums">{a.Saat}</b>
+                <span className="min-w-0 flex-1 truncate">{a.AdSoyad}</span>
+                <span className={`rounded-full px-2 py-0.5 text-xs ${STATUS_CLS[a.Durum]}`}>{STATUS_LABEL[a.Durum]}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {data.students.length === 0 ? (
+        <div className="card mt-3 py-10 text-center">
+          <div className="mx-auto mb-3 grid h-14 w-14 place-items-center rounded-2xl bg-g/10 text-g">
+            <IUsers size={28} />
+          </div>
+          <b className="mb-1 block text-lg">İlk öğrencini ekle</b>
+          <p className="mx-auto mb-5 max-w-xs text-sm text-neutral-400">Öğrenci eklediğinde ona özel 6 haneli bir giriş kodu oluşur. Kodu paylaş, öğrencin hemen başlasın.</p>
           <button className="pri px-6 py-3" onClick={() => setAdding(true)}>
             + Öğrenci ekle
           </button>
         </div>
+      ) : (
+        <>
+          <div className="mb-3 mt-5 flex flex-wrap items-center gap-2">
+            {(
+              [
+                ["all", `Tümü ${data.students.length}`],
+                ["attention", `Dikkat ${attention.length}`],
+                ["active", `Bugün aktif ${active}`],
+              ] as const
+            ).map(([id, label]) => (
+              <button key={id} className={`chip text-[13px] font-semibold ${filter === id ? "chip-on" : ""}`} onClick={() => setFilter(id)}>
+                {label}
+              </button>
+            ))}
+            {data.students.length > 4 && (
+              <label className="relative ml-auto w-full sm:w-56">
+                <ISearch size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-neutral-500" />
+                <input className="inp py-2 pl-9 text-sm" placeholder="İsim veya kod ara" value={q} onChange={(e) => setQ(e.target.value)} />
+              </label>
+            )}
+          </div>
+          {list.length === 0 && <Empty icon="🔎" text="Bu filtrede öğrenci yok." />}
+          <div className="grid gap-3 lg:grid-cols-2">
+            {list.map((s) => (
+              <StudentCard key={s.ID} s={s} flagged={why.get(s.ID)!.length > 0} onOpen={() => onOpen(s.ID)} />
+            ))}
+          </div>
+        </>
       )}
-
-      {list.map((s) => {
-        const d = s.durum;
-        const restDay = d.planCount === 0;
-        const allDone = !restDay && d.doneCount >= d.planCount;
-        return (
-          <button key={s.ID} className="card block w-full text-left transition active:scale-[.99]" onClick={() => onOpen(s.ID)}>
-            <div className="mb-3 flex items-center justify-between gap-3">
-              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-neutral-800 text-sm font-black text-g">{initials(s.AdSoyad)}</span>
-              <div className="min-w-0 flex-1">
-                <b className="block truncate">{s.AdSoyad}</b>
-                <div className="text-xs text-neutral-400">
-                  {s.Hedef} · <span className="font-mono">{s.ErisimKodu}</span> · son aktivite {ago(d.lastActivity)}
-                </div>
-              </div>
-              <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-bold ${s.KalanDers <= 2 ? "bg-o/20 text-o" : "bg-neutral-800 text-neutral-300"}`}>
-                {s.KalanDers}/{s.ToplamDers} ders
-              </span>
-            </div>
-            <div className="grid grid-cols-3 gap-2 text-xs">
-              <span className={`rounded-lg px-2 py-1.5 text-center ${d.mealCount ? "bg-g/10 text-g" : "bg-neutral-800/60 text-neutral-500"}`}>🍽 {d.mealCount ? `${d.kcal} kcal` : "öğün yok"}</span>
-              <span className={`rounded-lg px-2 py-1.5 text-center ${allDone ? "bg-g/10 text-g" : d.doneCount ? "bg-amber-400/10 text-amber-300" : "bg-neutral-800/60 text-neutral-500"}`}>
-                🏋️ {restDay ? "dinlenme" : `${d.doneCount}/${d.planCount}${allDone ? " ✓" : ""}`}
-              </span>
-              <span className={`rounded-lg px-2 py-1.5 text-center ${d.water ? "bg-sky-400/10 text-sky-300" : "bg-neutral-800/60 text-neutral-500"}`}>💧 {d.water.toFixed(2)} L</span>
-            </div>
-          </button>
-        );
-      })}
 
       {adding && (
         <Sheet title="Yeni öğrenci" onClose={() => setAdding(false)}>
@@ -181,6 +343,57 @@ function Students({ data, onOpen, reload, goAppts }: { data: CoachDashboard; onO
         </Sheet>
       )}
     </>
+  );
+}
+
+function StudentCard({ s, flagged, onOpen }: { s: StudentRow; flagged: boolean; onOpen: () => void }) {
+  const d = s.durum;
+  const restDay = d.planCount === 0;
+  const allDone = !restDay && d.doneCount >= d.planCount;
+  const c = compliance(d);
+  const pill = "flex items-center justify-center gap-1 rounded-lg px-1.5 py-1.5 text-center";
+  return (
+    <button className="card mb-0 block w-full text-left transition hover:border-white/10 active:scale-[.99]" onClick={onOpen}>
+      <div className="mb-3 flex items-center gap-3">
+        <span className="relative grid h-11 w-11 shrink-0 place-items-center rounded-full text-sm font-black" style={avatarStyle(s.AdSoyad)}>
+          {initials(s.AdSoyad)}
+          {flagged && <span className="absolute -right-0.5 -top-0.5 h-3 w-3 rounded-full bg-o ring-2 ring-neutral-900" />}
+        </span>
+        <div className="min-w-0 flex-1">
+          <b className="block truncate text-[16px]">{s.AdSoyad}</b>
+          <div className="truncate text-xs text-neutral-400">
+            {s.Hedef} · <span className="font-mono">{s.ErisimKodu}</span>
+          </div>
+          <div className="mt-0.5 text-[11px] text-neutral-500">son aktivite {ago(d.lastActivity)}</div>
+        </div>
+        {c !== null ? (
+          <div className="flex shrink-0 flex-col items-center">
+            <Ring v={c} max={1} size={46} stroke={5} color={c === 0 ? "transparent" : c >= 0.7 ? "#34d27b" : c >= 0.5 ? "#fbbf24" : "#f87171"}>
+              <span className={`${c >= 1 ? "text-[10px]" : "text-[11px]"} font-bold tabular-nums`}>%{Math.round(c * 100)}</span>
+            </Ring>
+            <span className="mt-0.5 text-[9.5px] text-neutral-500">7 gün uyum</span>
+          </div>
+        ) : null}
+      </div>
+      <div className="grid grid-cols-4 gap-1.5 text-[11.5px] font-medium">
+        <span className={`${pill} ${d.mealCount ? "bg-g/10 text-g" : "bg-neutral-800/60 text-neutral-500"}`}>
+          <IFood size={13} />
+          {d.mealCount ? d.kcal : "—"}
+        </span>
+        <span className={`${pill} ${allDone ? "bg-g/10 text-g" : d.doneCount ? "bg-amber-400/10 text-amber-300" : "bg-neutral-800/60 text-neutral-500"}`}>
+          <IDumbbell size={13} />
+          {restDay ? "dinl." : `${d.doneCount}/${d.planCount}`}
+        </span>
+        <span className={`${pill} ${d.water ? "bg-sky-400/10 text-sky-300" : "bg-neutral-800/60 text-neutral-500"}`}>
+          <IDrop size={13} />
+          {d.water ? `${d.water.toFixed(1)}L` : "—"}
+        </span>
+        <span className={`${pill} ${s.KalanDers <= 2 ? "bg-o/15 text-o" : "bg-neutral-800/60 text-neutral-300"}`}>
+          <ITicket size={13} />
+          {s.KalanDers}/{s.ToplamDers}
+        </span>
+      </div>
+    </button>
   );
 }
 
@@ -231,8 +444,8 @@ function Appointments({ data, reload, onUpdate }: { data: CoachDashboard; reload
       />
 
       {seg === "calendar" ? (
-        <>
-          <div className="card">
+        <div className="lg:grid lg:grid-cols-2 lg:items-start lg:gap-6">
+          <div className="card lg:sticky lg:top-6">
             <MonthCalendar
               value={day}
               onChange={setDay}
@@ -251,7 +464,8 @@ function Appointments({ data, reload, onUpdate }: { data: CoachDashboard; reload
               <span><i className="mr-1 inline-block h-1.5 w-1.5 rounded-full bg-sky-400 align-middle" />tamamlandı</span>
             </div>
           </div>
-          <div className="mb-2 mt-4 flex items-center justify-between px-1">
+          <div>
+          <div className="mb-2 mt-4 flex items-center justify-between px-1 lg:mt-0">
             <b className="text-lg">{prettyDay(day)}</b>
             <button className="flex items-center gap-1 rounded-full bg-g/15 px-3 py-1.5 text-sm font-semibold text-g active:scale-95" onClick={() => setAdding(true)}>
               <IPlus size={16} /> Ekle
@@ -277,7 +491,8 @@ function Appointments({ data, reload, onUpdate }: { data: CoachDashboard; reload
             </div>
           )}
           {cancelled > 0 && <p className="mt-2 text-center text-xs text-neutral-600">{cancelled} iptal edilmiş randevu gizlendi</p>}
-        </>
+          </div>
+        </div>
       ) : (
         <>
           {seg === "todo" && shown.length > 0 && <p className="mb-2 text-xs text-neutral-400">Saati geçmiş onaylı dersler. Yapıldıysa “Tamamlandı” işaretle; paketten 1 ders otomatik düşer.</p>}
@@ -373,6 +588,7 @@ function Settings({ data, onAvail }: { data: CoachDashboard; onAvail: (a: Availa
   return (
     <>
       <h1 className="h-title mb-3">Ayarlar</h1>
+      <div className="lg:grid lg:grid-cols-[1.25fr_1fr] lg:items-start lg:gap-3">
       <div className="card">
         <b className="block">🗓 Haftalık müsaitlik</b>
         <p className="mb-3 text-xs text-neutral-400">Öğrenciler bu saat aralıklarındaki boş slotlardan randevu talep eder.</p>
@@ -432,9 +648,17 @@ function Settings({ data, onAvail }: { data: CoachDashboard; onAvail: (a: Availa
       <div className="card">
         <b className="mb-1 block">🔐 Hesap bilgileri</b>
         <p className="mb-3 text-xs text-neutral-400">
-          Kullanıcı adın: <b className="text-neutral-200">{data.username ?? "—"}</b>. Değiştirdiğinde diğer cihazlardaki antrenör oturumları kapanır.
+          Kullanıcı adın: <b className="text-neutral-200">{data.username ?? "—"}</b>
+          {data.credsDefault ? (
+            <>
+              {" "}
+              · şifre: <b className="font-mono text-neutral-200">admin123</b> (varsayılan)
+            </>
+          ) : null}
+          . İstersen buradan değiştirebilirsin; değiştirdiğinde diğer cihazlardaki antrenör oturumları kapanır.
         </p>
         {demo ? <p className="text-xs text-neutral-500">Deneme modunda hesap değiştirilemez.</p> : <AccountForm initialUser={data.username} onDone={() => {}} />}
+      </div>
       </div>
 
       <div className="flex gap-2">
@@ -460,8 +684,8 @@ function Settings({ data, onAvail }: { data: CoachDashboard; onAvail: (a: Availa
 }
 
 /** Kullanıcı adı / şifre belirleme formu (ilk kurulum ve Ayarlar) */
-function AccountForm({ forced, initialUser, onDone }: { forced?: boolean; initialUser?: string; onDone: () => void }) {
-  const [f, setF] = useState({ currentPassword: forced ? "1234" : "", newUsername: forced ? "" : initialUser ?? "", newPassword: "", repeat: "" });
+function AccountForm({ initialUser, onDone }: { initialUser?: string; onDone: () => void }) {
+  const [f, setF] = useState({ currentPassword: "", newUsername: initialUser ?? "", newPassword: "", repeat: "" });
   const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
   const type = show ? "text" : "password";
@@ -480,13 +704,13 @@ function AccountForm({ forced, initialUser, onDone }: { forced?: boolean; initia
   }
   return (
     <form
-      className={forced ? "card" : ""}
+      className=""
       onSubmit={(e) => {
         e.preventDefault();
         save();
       }}
     >
-      <Field label={forced ? "Şu anki şifre (az önce girdiğin)" : "Mevcut şifre"}>
+      <Field label="Mevcut şifre">
         <input className="inp" type={type} autoComplete="current-password" value={f.currentPassword} onChange={(e) => setF({ ...f, currentPassword: e.target.value })} />
       </Field>
       <Field label="Kullanıcı adı" hint="Harf, rakam, nokta, tire. Boşluk yok. Girişte büyük/küçük harf fark etmez.">
@@ -512,7 +736,7 @@ function AccountForm({ forced, initialUser, onDone }: { forced?: boolean; initia
         <input type="checkbox" checked={show} onChange={(e) => setShow(e.target.checked)} /> Şifreleri göster
       </label>
       <button className="pri w-full py-3" disabled={busy}>
-        {busy ? <Spinner /> : forced ? "Kaydet ve devam et" : "Hesap bilgilerini kaydet"}
+        {busy ? <Spinner /> : "Hesap bilgilerini kaydet"}
       </button>
     </form>
   );
