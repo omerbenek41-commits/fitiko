@@ -46,9 +46,9 @@ export function Sheet({ title, onClose, children }: { title: string; onClose: ()
     };
   }, [onClose]);
   return (
-    <div className="sheet-bg fixed inset-0 z-30 flex items-end justify-center bg-black/70 backdrop-blur-[2px]" onClick={onClose}>
-      <div className="sheet-up flex max-h-[calc(100dvh-env(safe-area-inset-top)-0.5rem)] w-full max-w-2xl flex-col rounded-t-[28px] border-t border-neutral-800 bg-neutral-900" onClick={(e) => e.stopPropagation()}>
-        <div className="mx-auto mt-2 h-1.5 w-10 rounded-full bg-neutral-700" />
+    <div className="sheet-bg fixed inset-0 z-30 flex items-end justify-center bg-black/70 backdrop-blur-[2px] lg:items-center lg:p-6" onClick={onClose}>
+      <div className="sheet-up flex max-h-[calc(100dvh-env(safe-area-inset-top)-0.5rem)] w-full max-w-2xl flex-col rounded-t-[28px] border-t border-neutral-800 bg-neutral-900 lg:max-h-[88vh] lg:max-w-xl lg:rounded-[28px] lg:border lg:shadow-2xl" onClick={(e) => e.stopPropagation()}>
+        <div className="mx-auto mt-2 h-1.5 w-10 rounded-full bg-neutral-700 lg:invisible" />
         <div className="flex items-center justify-between px-4 pb-2 pt-2">
           <b className="text-lg">{title}</b>
           <button className="grid h-8 w-8 place-items-center rounded-full bg-neutral-800 text-neutral-300" onClick={onClose} aria-label="Kapat">
@@ -241,6 +241,44 @@ export function useCached<T>(action: string, params: Record<string, unknown> = {
   return { data, setData: set, error, loading, reload };
 }
 
+/** Yükleme iskeleti: içerik gelene kadar ekranın şekli görünür (boş ekran + dönen simge yerine) */
+export function Skeleton({ variant = "list" }: { variant?: "list" | "home" | "detail" }) {
+  const blk = "skel rounded-[22px]";
+  return (
+    <div aria-busy="true" aria-label="Yükleniyor" className="animate-[fade-in_.3s_ease-out]">
+      <div className="mb-5 space-y-2">
+        <div className="skel h-3 w-28 rounded-full" />
+        <div className="skel h-7 w-52 rounded-full" />
+      </div>
+      {variant === "home" ? (
+        <>
+          <div className={`${blk} mb-3 h-24`} />
+          <div className={`${blk} mb-3 h-44`} />
+          <div className={`${blk} mb-3 h-56`} />
+        </>
+      ) : variant === "detail" ? (
+        <>
+          <div className={`${blk} mb-3 h-48`} />
+          <div className="skel mb-3 h-10 rounded-[14px]" />
+          <div className={`${blk} mb-3 h-32`} />
+          <div className={`${blk} mb-3 h-32`} />
+        </>
+      ) : (
+        <>
+          <div className="mb-3 grid grid-cols-2 gap-2 lg:grid-cols-4">
+            {[0, 1, 2, 3].map((i) => (
+              <div key={i} className="skel h-[68px] rounded-[18px]" />
+            ))}
+          </div>
+          {[0, 1, 2].map((i) => (
+            <div key={i} className={`${blk} mb-3 h-[132px]`} />
+          ))}
+        </>
+      )}
+    </div>
+  );
+}
+
 export function Loading({ text = "Yükleniyor…" }: { text?: string }) {
   return (
     <div className="grid place-items-center py-16 text-sm text-neutral-500">
@@ -341,14 +379,14 @@ function useKeyboardOpen() {
   return open;
 }
 
-export function BottomNav<T extends string>({ items, value, onChange }: { items: [T, ReactNode, string, number?][]; value: T; onChange: (v: T) => void }) {
+export function BottomNav<T extends string>({ items, value, onChange, className = "" }: { items: [T, ReactNode, string, number?][]; value: T; onChange: (v: T) => void; className?: string }) {
   const kb = useKeyboardOpen();
   if (kb) return null;
   return (
     <nav
-      className="bottom-nav fixed bottom-0 left-0 right-0 z-20 mx-auto max-w-2xl border-t border-white/5 bg-[#0d0f0e]/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl"
+      className={`bottom-nav fixed bottom-0 left-0 right-0 z-20 mx-auto grid max-w-2xl border-t border-white/5 bg-[#0d0f0e]/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl ${className}`}
       // minmax(0,1fr): sütunlar etiket uzunluğundan bağımsız olarak her zaman eşit genişlikte kalır
-      style={{ display: "grid", gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` }}
+      style={{ gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` }}
     >
       {items.map(([id, ic, l, badge]) => (
         <button

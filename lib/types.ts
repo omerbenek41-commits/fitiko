@@ -21,7 +21,21 @@ export type Student = {
   OgunPlani: string;
   KayitTarihi: string;
 };
-export type StudentStatus = { planCount: number; doneCount: number; mealCount: number; kcal: number; protein: number; water: number; lastActivity: string };
+export type StudentStatus = {
+  planCount: number;
+  doneCount: number;
+  mealCount: number;
+  kcal: number;
+  protein: number;
+  water: number;
+  lastActivity: string;
+  /** Son 7 gün (yeni Code.gs sürümüyle gelir; eski sürümde yoktur) */
+  plan7?: number;
+  done7?: number;
+  mealDays7?: number;
+  checkinThisWeek?: boolean;
+  lastCheckin?: string;
+};
 export type StudentRow = Student & { durum: StudentStatus };
 
 export type ProgramItem = { ID?: string; OgrenciID?: string; Gun: string; Sira?: number; HareketAdi: string; Set: number; Tekrar: string; Dinlenme: number; Not: string };

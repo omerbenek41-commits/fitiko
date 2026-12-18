@@ -15,17 +15,18 @@ console.log(rt.setup());
 const seeded = seedDemo(call);
 let r = call({ action: "login", data: { role: "coach", username: "admin", password: "0000" } });
 assert.equal(r.ok, false);
-assert.equal(call({ action: "login", data: { role: "coach", username: "baska", password: "1234" } }).ok, false);
-r = call({ action: "login", data: { role: "coach", username: " Admin ", password: "1234" } });
+assert.equal(call({ action: "login", data: { role: "coach", username: "baska", password: "admin123" } }).ok, false);
+r = call({ action: "login", data: { role: "coach", username: " Admin ", password: "admin123" } });
 assert.ok(r.ok, r.error);
-assert.equal(r.data.mustChange, true);
-assert.ok(call({ action: "login", data: { role: "coach", pin: "1234" } }).ok, "eski sürüm (pin) uyumluluğu");
+assert.equal(r.data.mustChange, false, "admin / admin123 ile zorunlu şifre değişikliği yok");
+assert.ok(r.data.dashboard && r.data.dashboard.students.length === 3, "girişte panel verisi de döner");
+assert.ok(call({ action: "login", data: { role: "coach", pin: "admin123" } }).ok, "eski sürüm (pin) uyumluluğu");
 const token = r.data.token;
 const coach = (action, data) => { const x = call({ action, token, data }); if (!x.ok) throw new Error(action + ": " + x.error); return x.data; };
 const stu = (code, action, data) => call({ action, code, data });
 
 const dash = coach("coach.dashboard", {});
-assert.equal(dash.students.length, 2);
+assert.equal(dash.students.length, 3);
 const ayse = dash.students.find((s) => s.ErisimKodu === "KAYA42");
 assert.equal(ayse.KalanDers, 11, "tamamlanan ders paketten düşmeli");
 assert.equal(ayse.GuncelKilo, 69.6);
@@ -33,6 +34,19 @@ assert.equal(ayse.durum.mealCount, 2);
 assert.equal(ayse.durum.water, 0.75);
 assert.ok(ayse.durum.planCount >= 3 && ayse.durum.doneCount === 1);
 assert.ok(dash.appointments.some((a) => a.Durum === "Bekliyor"));
+
+// Hız: toplu detay, 7 günlük uyum özeti, öğrenci girişinde panel verisi
+{
+  const ids = dash.students.map((x) => x.ID);
+  const all = coach("coach.details", { ids });
+  assert.deepEqual(Object.keys(all).sort(), [...ids].sort());
+  assert.deepEqual(all[ayse.ID], coach("coach.studentDetail", { id: ayse.ID }), "toplu detay tekil detayla aynı olmalı");
+  const d0 = coach("coach.dashboard", {}).students.find((x) => x.ID === ayse.ID).durum;
+  assert.ok(d0.plan7 > 0 && d0.done7 >= 1 && d0.done7 <= d0.plan7, "7 günlük antrenman uyumu");
+  assert.ok(d0.mealDays7 >= 1 && typeof d0.checkinThisWeek === "boolean");
+  const sl = call({ action: "login", data: { role: "student", code: "kaya42" } });
+  assert.ok(sl.ok && sl.data.dashboard && sl.data.dashboard.student.ErisimKodu === "KAYA42", "öğrenci girişinde panel verisi");
+}
 
 // Yetkisiz erişim
 assert.equal(call({ action: "coach.dashboard", token: "x" }).ok, false);
@@ -143,7 +157,7 @@ assert.equal(call({ action: "coach.saveStudent", token, data: { student: { AdSoy
   coach("coach.deleteStudent", { id: n.ID });
   assert.ok(stu("KAYA42", "student.dashboard", {}).data.freeSlots[d4].includes(slot), "silinen öğrencinin saati boşalmalı");
 }
-assert.equal(coach("coach.dashboard", {}).students.length, 2);
+assert.equal(coach("coach.dashboard", {}).students.length, 3);
 
 // Çok satırlı silme (program kaydı) diğer öğrencilerin satırlarını bozmamalı
 {
@@ -156,14 +170,14 @@ assert.equal(coach("coach.dashboard", {}).students.length, 2);
 }
 
 // Kullanıcı adı / şifre değiştirme
-const other = call({ action: "login", data: { role: "coach", username: "admin", password: "1234" } }).data.token;
+const other = call({ action: "login", data: { role: "coach", username: "admin", password: "admin123" } }).data.token;
 assert.equal(call({ action: "coach.changeCredentials", token, data: { currentPassword: "yanlis", newUsername: "omer", newPassword: "guclu-sifre" } }).ok, false);
-assert.equal(call({ action: "coach.changeCredentials", token, data: { currentPassword: "1234", newUsername: "omer", newPassword: "123" } }).ok, false);
-assert.ok(coach("coach.changeCredentials", { currentPassword: "1234", newUsername: "Ömer", newPassword: "guclu-sifre" }));
+assert.equal(call({ action: "coach.changeCredentials", token, data: { currentPassword: "admin123", newUsername: "omer", newPassword: "123" } }).ok, false);
+assert.ok(coach("coach.changeCredentials", { currentPassword: "admin123", newUsername: "Ömer", newPassword: "guclu-sifre" }));
 assert.equal(coach("coach.dashboard", {}).credsDefault, false);
 assert.equal(call({ action: "coach.dashboard", token: other }).ok, false, "diğer oturumlar kapanmalı");
-assert.equal(call({ action: "login", data: { role: "coach", username: "admin", password: "1234" } }).ok, false);
-assert.equal(call({ action: "login", data: { role: "coach", pin: "1234" } }).ok, false);
+assert.equal(call({ action: "login", data: { role: "coach", username: "admin", password: "admin123" } }).ok, false);
+assert.equal(call({ action: "login", data: { role: "coach", pin: "admin123" } }).ok, false);
 const nl = call({ action: "login", data: { role: "coach", username: "ömer", password: "guclu-sifre" } });
 assert.ok(nl.ok, nl.error);
 assert.equal(nl.data.mustChange, false);

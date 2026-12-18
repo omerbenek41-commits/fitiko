@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { api } from "@/lib/api";
 import { addDays, prettyDay, shortDate, today } from "@/lib/date";
 import { STATUS_CLS, STATUS_LABEL, type Appointment, type Availability, type Checkin, type Meal, type Student, type StudentDetail as Detail } from "@/lib/types";
-import { AsyncButton, Bar, BarChart, Empty, ErrorBox, Field, LineChart, Loading, PhotoViewer, Sheet, Stars, Tabs, copyText, run, useCached } from "../ui";
+import { AsyncButton, Bar, BarChart, Empty, ErrorBox, Field, LineChart, PhotoViewer, Sheet, Skeleton, Stars, Tabs, copyText, run, useCached } from "../ui";
 import NewAppointment from "./NewAppointment";
 import { IChevL, IPlus } from "../icons";
 import ProgramEditor from "./ProgramEditor";
@@ -40,7 +40,7 @@ export default function StudentDetail({
     return (
       <div className="px-4">
         {header}
-        <Loading />
+        <Skeleton variant="detail" />
       </div>
     );
   if (!data)

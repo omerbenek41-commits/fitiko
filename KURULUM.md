@@ -86,9 +86,8 @@ Bu adımları sırayla yap. Her adımda ne göreceğin de yazıyor.
 ## ADIM 8: Uygulamaya bağla
 1. PT-Flow uygulamasını aç.
 2. "Sunucu bağlantısı" kutusuna bu adresi yapıştır ve **Bağlan**'a bas.
-3. **Antrenörüm** sekmesine geç. Kullanıcı adı **admin**, şifre **1234** yaz ve gir.
-4. Karşına **"Hesabını oluştur"** ekranı çıkar: kendi kullanıcı adını ve en az 6 karakterli şifreni belirle. Bundan sonra hep bunlarla girersin.
-5. Ayarlar'da müsait saatlerini kaydet, sonra **+ Öğrenci** ile öğrenci ekle ve çıkan 6 haneli kodu öğrenciye gönder.
+3. **Antrenörüm** sekmesine geç. Kullanıcı adı **admin**, şifre **admin123** yaz ve gir. (İstersen sonra Ayarlar → Hesap bilgileri'nden değiştirebilirsin.)
+4. Ayarlar'da müsait saatlerini kaydet, sonra **+ Öğrenci** ile öğrenci ekle ve çıkan 6 haneli kodu öğrenciye gönder.
 
 ---
 
@@ -100,7 +99,7 @@ Bu adımları sırayla yap. Her adımda ne göreceğin de yazıyor.
 | Uygulama "sunucuya ulaşılamadı" diyor | Adres `/exec` ile bitmeli (`/dev` değil). İnternet bağlantını kontrol et. |
 | Sekmeler oluşmadı | ADIM 5'i tekrar yap, izin ekranını sonuna kadar onayla. |
 | `out/index.html`'e çift tıklayınca boş sayfa | Uygulama dosyadan açılmaz; `npm run dev` ile ya da Netlify/Vercel'e yükleyerek aç. |
-| Şifremi unuttum | Apps Script'te fonksiyon listesinden **resetAdminLogin** seç → ▶ Çalıştır. Giriş `admin` / `1234` olur, ilk girişte yeni şifreni belirlersin. |
+| Şifremi unuttum | Apps Script'te fonksiyon listesinden **resetAdminLogin** seç → ▶ Çalıştır. Giriş `admin` / `admin123` olur. |
 | Code.gs'yi değiştirdim | **Dağıt → Dağıtımları yönet → ✏️ → Sürüm: Yeni sürüm → Dağıt** (adres değişmez). |
 
 ## Code.gs'yi güncelleme (yeni sürüm geldiğinde)

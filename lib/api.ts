@@ -9,6 +9,8 @@ export type Conn = { mode: "remote"; url: string } | { mode: "demo" };
 const CONN_KEY = "ptflow:conn";
 const SES_KEY = "ptflow:session";
 const DEMO_KEY = "ptflow:demo";
+/** Canlı sitede sunum için: adrese ?demo eklenince örnek verili demo modu açılır (gerçek veriye dokunmaz) */
+const DEMO_FLAG = "ptflow:demo-on";
 const ENV_URL = process.env.NEXT_PUBLIC_API_URL || "";
 
 const read = <T,>(k: string): T | null => {
@@ -21,10 +23,28 @@ const read = <T,>(k: string): T | null => {
 };
 const write = (k: string, v: unknown) => (v === null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)));
 
-/** Adres derlemeye gömülüyse (canlı site) her zaman o kullanılır; cihazda başka bir ayar seçilemez. */
+/** Adres derlemeye gömülüyse (canlı site) her zaman o kullanılır; cihazda başka bir ayar seçilemez.
+ *  Tek istisna: adrese ?demo eklenerek açılan sunum/demo modu. */
 export function getConn(): Conn | null {
-  if (ENV_URL) return { mode: "remote", url: ENV_URL };
+  if (ENV_URL) return read<boolean>(DEMO_FLAG) ? { mode: "demo" } : { mode: "remote", url: ENV_URL };
   return read<Conn>(CONN_KEY);
+}
+/** ?demo ile açıldıysa demo modunu aç (sayfa açılışında bir kez çağrılır) */
+export function applyDemoParam() {
+  try {
+    const q = new URLSearchParams(location.search);
+    if (!q.has("demo") || !ENV_URL || read<boolean>(DEMO_FLAG)) return;
+    write(DEMO_FLAG, true);
+    write(SES_KEY, null);
+    history.replaceState(null, "", location.pathname);
+  } catch {
+    /* yoksay */
+  }
+}
+export const demoOverride = () => !!ENV_URL && !!read<boolean>(DEMO_FLAG);
+export function exitDemo() {
+  write(DEMO_FLAG, null);
+  setSession(null);
 }
 export function setConn(c: Conn | null) {
   write(CONN_KEY, c);
@@ -34,9 +54,11 @@ export function setConn(c: Conn | null) {
 export const hasEnvUrl = () => !!ENV_URL;
 
 export const getSession = () => read<Session>(SES_KEY);
-export function setSession(s: Session | null) {
+/** seed: girişte sunucunun döndürdüğü ilk ekran verisi önbelleğe yazılır; panel ikinci istek beklemeden açılır */
+export function setSession(s: Session | null, seed?: { action: string; params?: Record<string, unknown>; value: unknown }) {
   if (!s) clearCache();
   write(SES_KEY, s);
+  if (s && seed?.value) remember(cacheKey(seed.action, seed.params), seed.value);
   emit();
 }
 
@@ -81,7 +103,7 @@ let seq = 0;
 let pending = 0;
 export const writeSeq = () => seq;
 export const pendingWrites = () => pending;
-const READS = new Set(["ping", "login", "coach.dashboard", "coach.studentDetail", "student.dashboard"]);
+const READS = new Set(["ping", "login", "coach.dashboard", "coach.studentDetail", "coach.details", "student.dashboard"]);
 
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((l) => l());
@@ -194,6 +216,31 @@ async function send<T>(action: string, data: Record<string, unknown>): Promise<T
     throw new Error(msg.replace(/^AUTH:\s*/, ""));
   }
   return res.data as T;
+}
+
+/** Antrenör panelinde öğrenci detaylarını tek istekte arka planda önceden yükler: öğrenci kartına dokununca
+ *  ekran beklemeden açılır. Eski Code.gs sürümünde bu işlem yoksa sessizce vazgeçer. */
+let batchUnsupported = false;
+export async function prefetchDetails(ids: string[]) {
+  if (batchUnsupported || !ids.length || pending > 0) return;
+  const s0 = seq;
+  let r: Record<string, unknown>;
+  try {
+    r = await send<Record<string, unknown>>("coach.details", { ids: ids.slice(0, 30) });
+  } catch {
+    batchUnsupported = true;
+    return;
+  }
+  if (s0 !== seq || pending > 0 || !r) return; // bu arada yazma oldu: eski veriyi önbelleğe koyma
+  Object.keys(r).forEach((id) => remember(cacheKey("coach.studentDetail", { id }), r[id]));
+}
+
+/** Apps Script'i uyandırır (ilk istek "soğuk başlangıç" yüzünden yavaştır). Giriş ekranı açılınca, kullanıcı
+ *  kodunu/şifresini yazarken arka planda çalışır; giriş isteği sıcak sunucuya düşer. */
+export function warmUp() {
+  const c = getConn();
+  if (c?.mode !== "remote") return;
+  fetch(c.url, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ action: "ping" }), keepalive: true }).catch(() => {});
 }
 
 /** Bağlantı testi (Ayarlar / ilk kurulum) */

@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { setSession } from "@/lib/api";
 import { addDays, dayName, longToday, nowHm, prettyDay, today, WEEK } from "@/lib/date";
 import type { StudentDashboard } from "@/lib/types";
-import { Bar, BottomNav, ErrorBox, Loading, Ring, Rings, useCached } from "../ui";
+import { Bar, BottomNav, ErrorBox, Ring, Rings, Skeleton, useCached } from "../ui";
 import { ICalendar, IChevR, IClipboard, IDumbbell, IFood, IHome } from "../icons";
 import Meals from "./Meals";
 import Training from "./Training";
@@ -57,7 +57,9 @@ export default function StudentApp() {
         <ErrorBox text={error} retry={() => reload(false)} />
       </div>
     ) : (
-      <Loading />
+      <div className="p-4">
+        <Skeleton variant="home" />
+      </div>
     );
   const ctx: Ctx = {
     data,
@@ -143,7 +145,7 @@ function Home({ ctx, go }: { ctx: Ctx; go: (t: Tab) => void }) {
       <div className="mb-4 flex items-center justify-between">
         <div>
           <div className="text-[13px] font-semibold uppercase tracking-wide text-neutral-500">{longToday()}</div>
-          <h1 className="h-title">Selam {first}</h1>
+          <h1 className="h-title">{hello()} {first}</h1>
         </div>
         <button
           className="grid h-11 w-11 place-items-center rounded-full bg-gradient-to-br from-g to-emerald-700 text-lg font-black text-black"
@@ -284,6 +286,11 @@ function Home({ ctx, go }: { ctx: Ctx; go: (t: Tab) => void }) {
       </button>
     </>
   );
+}
+
+function hello() {
+  const h = new Date().getHours();
+  return h < 5 ? "İyi geceler" : h < 12 ? "Günaydın" : h < 18 ? "Selam" : "İyi akşamlar";
 }
 
 function Legend({ color, label, v, max }: { color: string; label: string; v: string; max: string }) {
