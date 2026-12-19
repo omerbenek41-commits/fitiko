@@ -1,10 +1,11 @@
 // Fitiko service worker: uygulama kabuğunu önbelleğe alır (hızlı açılış, ana ekrana eklenebilir PWA).
 // Google Apps Script API istekleri farklı kaynakta olduğu için önbelleğe alınmaz; veriler her zaman canlıdır.
-const CACHE = "fitiko-v4"; // sürüm değişince eski ikon/dosyalar temizlenir
-const CORE = ["./", "./index.html", "./manifest.webmanifest", "./icon.svg"];
+const CACHE = "fitiko-v5"; // sürüm değişince eski ikon/dosyalar temizlenir
+const CORE = ["./", "./manifest.webmanifest", "./icon.svg"];
 
 self.addEventListener("install", (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(CORE)).then(() => self.skipWaiting()));
+  // Tek tek eklenir: biri bulunamazsa (ör. 404) kurulum yine de tamamlanır
+  e.waitUntil(caches.open(CACHE).then((c) => Promise.all(CORE.map((u) => c.add(u).catch(() => {})))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener("activate", (e) => {
@@ -17,20 +18,26 @@ self.addEventListener("fetch", (e) => {
   const req = e.request;
   if (req.method !== "GET" || new URL(req.url).origin !== location.origin) return;
 
-  // Sayfa istekleri: önce ağ (güncel sürüm); ağ 2.5 sn içinde yanıt vermezse veya yoksa önbellekteki sayfa
+  // Sayfa istekleri: her zaman ağdan (güncel sürüm). Önbellekteki sayfa yalnızca internet yokken kullanılır.
+  // (Ağ yavaşsa eski sayfayı açmak, yeni yayından sonra sunucuda artık olmayan eski dosyaları isteyip çökmeye yol açar.)
   if (req.mode === "navigate") {
-    const network = fetch(req).then((res) => {
-      const copy = res.clone();
-      caches.open(CACHE).then((c) => c.put(req, copy));
-      return res;
-    });
-    const fallback = () => caches.match(req).then((r) => r || caches.match("./index.html") || caches.match("./"));
-    const timeout = new Promise((resolve) => setTimeout(() => fallback().then((r) => r && resolve(r)), 2500));
-    e.respondWith(Promise.race([network.catch(() => fallback()), timeout]).then((r) => r || network));
+    e.respondWith(
+      fetch(req)
+        .then((res) => {
+          if (res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE).then((c) => c.put("./", copy));
+          }
+          return res;
+        })
+        .catch(() => caches.match("./").then((r) => r || Response.error()))
+    );
     return;
   }
 
-  // Statik dosyalar (JS/CSS/ikon): önce önbellek, yoksa ağdan al ve sakla
+  // Statik dosyalar: yalnızca içerik adlı (hash'li) Next dosyaları ve ikonlar önbelleğe alınır; önce önbellek
+  const path = new URL(req.url).pathname;
+  if (!path.startsWith("/_next/static/") && !/\.(png|svg|webmanifest)$/.test(path)) return;
   e.respondWith(
     caches.match(req).then(
       (hit) =>
