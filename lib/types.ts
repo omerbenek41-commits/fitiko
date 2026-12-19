@@ -75,6 +75,8 @@ export type StudentDashboard = {
   lastLogs?: Record<string, { Tarih: string; Agirlik: string }>;
   /** Son 14 günün özeti */
   recent?: Record<string, DaySummary>;
+  /** Son 14 günün öğün ve antrenman kayıtları: Beslenme'de gün değiştirmek sunucuyu beklemeden açılır */
+  history?: { from: string; meals: Meal[]; workoutLogs: WorkoutLog[] };
 };
 export type DaySummary = { kcal: number; meals: number; water: number; done: number };
 

@@ -483,6 +483,9 @@ export function PhotoViewer({ src, caption, onClose }: { src: string; caption?: 
 }
 
 /** Seçilen görseli tarayıcıda küçültüp JPEG data URL'ye çevirir (yükleme hızlı olsun, kota dolmasın) */
+/** Listelerdeki küçük öğün resimleri için Drive'dan küçük boy iste (tam boy 1200 px yalnızca büyütünce yüklenir) */
+export const thumb = (url: string, w = 200) => url.replace(/([?&]sz=)w\d+/, `$1w${w}`);
+
 export async function compressImage(file: File, maxSide = 1080, quality = 0.72): Promise<string> {
   const url = URL.createObjectURL(file);
   try {
