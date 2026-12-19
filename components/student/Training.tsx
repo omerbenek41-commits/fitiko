@@ -286,7 +286,7 @@ function RestTimer({ timer, setTimer }: { timer: { end: number; total: number };
   const adj = (n: number) => setTimer({ end: Math.max(Date.now(), timer.end + n * 1000), total: Math.max(1, timer.total + n) });
   return (
     <div style={{ bottom: "calc(4.25rem + env(safe-area-inset-bottom))" }} className="sheet-up fixed inset-x-0 z-20 mx-auto max-w-2xl px-3">
-      <div className="flex items-center gap-3 rounded-[22px] border border-white/10 bg-neutral-900/95 p-3 shadow-2xl shadow-black backdrop-blur-xl">
+      <div className="flex items-center gap-3 rounded-[22px] border border-white/10 bg-neutral-900 p-3 shadow-2xl shadow-black">
         <Ring v={timer.total - left} max={timer.total} color={left ? "#ff8a3d" : "#34d27b"} size={52} stroke={5}>
           <span className="text-xs font-bold tabular-nums">{left ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}` : "✓"}</span>
         </Ring>

@@ -161,7 +161,7 @@ export default function Meals({ ctx }: { ctx: Ctx }) {
                   {m.Foto ? (
                     <button className="h-12 w-12 shrink-0 overflow-hidden rounded-xl bg-neutral-800" onClick={() => setPhoto(m)} aria-label="Fotoğrafı büyüt">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={m.Foto} alt="" className="h-full w-full object-cover" referrerPolicy="no-referrer" loading="lazy" />
+                      <img src={m.Foto} alt="" className="h-full w-full object-cover" referrerPolicy="no-referrer" loading="lazy" decoding="async" />
                     </button>
                   ) : (
                     <span className="grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-neutral-800/60 text-neutral-500">
@@ -309,7 +309,7 @@ function AddMeal({ type, onSave }: { type: string; onSave: (m: Draft) => Promise
       {foto ? (
         <div className="relative mb-3 overflow-hidden rounded-2xl bg-neutral-800">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={foto} alt="Öğün fotoğrafı" className="max-h-56 w-full object-cover" />
+          <img src={foto} alt="Öğün fotoğrafı" className="max-h-56 w-full object-cover" decoding="async" />
           <button className="absolute right-2 top-2 grid h-8 w-8 place-items-center rounded-full bg-black/60 text-white" onClick={() => setFoto("")} aria-label="Fotoğrafı kaldır">
             <IX size={16} />
           </button>

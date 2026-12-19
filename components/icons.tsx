@@ -177,3 +177,9 @@ export const ILock = (p: P) => (
     <path d="M8 10V7a4 4 0 0 1 8 0v3" />
   </svg>
 );
+export const IShield = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.4 7.5 9.5 4.3-1.1 7.5-4.9 7.5-9.5V6z" />
+    <path d="m9 12 2 2 4-4" />
+  </svg>
+);

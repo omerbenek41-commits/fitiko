@@ -103,7 +103,29 @@ let seq = 0;
 let pending = 0;
 export const writeSeq = () => seq;
 export const pendingWrites = () => pending;
-const READS = new Set(["ping", "login", "coach.dashboard", "coach.studentDetail", "coach.details", "student.dashboard"]);
+const READS = new Set(["ping", "login", "coach.dashboard", "coach.studentDetail", "coach.details", "student.dashboard", "admin.overview"]);
+
+// ---------- Açık ekranlar ve yazma sonrası "taze veri" ----------
+// Yazma isteği, o an açık olan ekranın verisini de ister; sunucu aynı yanıtta güncel veriyi döner. Ekran ikinci bir
+// istek beklemeden güncellenir (Apps Script'te her istek 1-3 sn sürdüğü için bu, kaydetme sonrası beklemeyi yarıya indirir).
+type View = { action: string; params: Record<string, unknown> };
+const views: View[] = [];
+export function registerView(action: string, params: Record<string, unknown>) {
+  const v = { action, params };
+  views.push(v);
+  return () => {
+    const i = views.indexOf(v);
+    if (i > -1) views.splice(i, 1);
+  };
+}
+const freshAt = new Map<string, number>();
+/** Bu anahtarın verisi az önce bir yazma yanıtıyla geldiyse tekrar sunucuya sormaya gerek yok */
+export const justRefreshed = (key: string) => Date.now() - (freshAt.get(key) ?? 0) < 4000;
+const dataListeners = new Set<(key: string) => void>();
+export function onData(cb: (key: string) => void) {
+  dataListeners.add(cb);
+  return () => void dataListeners.delete(cb);
+}
 
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((l) => l());
@@ -122,7 +144,8 @@ function demoRuntime() {
       const [{ createGasRuntime }, { seedDemo }, src] = await Promise.all([
         import("./gasMock.mjs"),
         import("./demoSeed.mjs"),
-        import("../apps-script/Code.gs").then((m) => m.default as string),
+        // Gerçek kurulumda yönetici şifresini kullanıcı Code.gs'ye kendisi yazar; demo için örnek şifre
+        import("../apps-script/Code.gs").then((m) => (m.default as string) + "\n;CONFIG.YONETICI_SIFRE = CONFIG.YONETICI_SIFRE || 'admin123';"),
       ]);
       const fresh = !localStorage.getItem(DEMO_KEY);
       const rt: Runtime = createGasRuntime(src, {
@@ -184,9 +207,19 @@ async function send<T>(action: string, data: Record<string, unknown>): Promise<T
     now: nowHm(),
     token: s?.role === "coach" ? s.token : undefined,
     code: s?.role === "student" ? s.code : undefined,
+    refresh: undefined as { action: string; data: Record<string, unknown> } | undefined,
   };
+  if (!READS.has(action)) {
+    const prefix = action.split(".")[0];
+    for (let i = views.length - 1; i >= 0; i--) {
+      if (views[i].action.split(".")[0] === prefix) {
+        req.refresh = { action: views[i].action, data: views[i].params };
+        break;
+      }
+    }
+  }
 
-  let res: { ok: boolean; data?: T; error?: string };
+  let res: { ok: boolean; data?: T; error?: string; fresh?: { action: string; data: unknown } };
   if (conn.mode === "demo") {
     const rt = await demoRuntime();
     await new Promise((r) => setTimeout(r, 120)); // gerçek ağ gecikmesini hafifçe taklit et
@@ -214,6 +247,12 @@ async function send<T>(action: string, data: Record<string, unknown>): Promise<T
       throw new Error("Bir sorun oluştu. Lütfen tekrar dene.");
     }
     throw new Error(msg.replace(/^AUTH:\s*/, ""));
+  }
+  if (res.fresh && req.refresh) {
+    const key = cacheKey(res.fresh.action, req.refresh.data || {});
+    remember(key, res.fresh.data);
+    freshAt.set(key, Date.now());
+    dataListeners.forEach((l) => l(key));
   }
   return res.data as T;
 }

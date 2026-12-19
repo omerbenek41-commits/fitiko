@@ -5,6 +5,8 @@
 html {
   color-scheme: dark;
   -webkit-tap-highlight-color: transparent;
+  /* Dokunmatik ekranda çift dokunma yakınlaştırmasını beklemesin: dokunuşlar gecikmesiz tepki verir */
+  touch-action: manipulation;
   /* Kısa/uzun sayfalar arasında geçerken kaydırma çubuğu belirip kaybolunca ortalanmış düzen ve alt menü kaymasın */
   scrollbar-gutter: stable;
   /* iOS yatay çevirmede yazıları kendiliğinden büyütmesin */
@@ -103,6 +105,9 @@ input[type="number"] { -moz-appearance: textfield; }
 @media (prefers-reduced-motion: reduce) { .splash *, .splash { animation-duration: .01s !important; animation-delay: 0s !important; } }
 
 /* Ekran geçişi: sekme/ekran değişince içerik yumuşakça belirir */
-@keyframes screen-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
-.screen-in { animation: screen-in .22s cubic-bezier(.2,.8,.2,1); }
+@keyframes screen-in { from { opacity: .35; } to { opacity: 1; } }
+.screen-in { animation: screen-in .16s ease-out; }
 @media (prefers-reduced-motion: reduce) { .screen-in { animation: none; } }
+
+/* Uzun listelerde ekran dışındaki kartlar çizilmez (kaydırma ve ekran açılışı hafifler) */
+.cv-auto { content-visibility: auto; contain-intrinsic-size: auto 140px; }
