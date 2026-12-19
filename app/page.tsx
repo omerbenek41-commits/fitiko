@@ -2,11 +2,18 @@
 import { useEffect, useState } from "react";
 import { applyDemoParam, getSession, onAuthChange } from "@/lib/api";
 import type { Session } from "@/lib/types";
-import Login from "@/components/Login";
-import CoachApp from "@/components/coach/CoachApp";
-import StudentApp from "@/components/student/StudentApp";
+import dynamic from "next/dynamic";
 import Splash from "@/components/Splash";
 import { Toaster } from "@/components/ui";
+
+// Rol başına ayrı paket: öğrenci, antrenör panelinin kodunu indirmez (ilk açılışta daha az JS, daha hızlı açılış).
+// Oturum biliniyorsa ilgili paket sayfa açılır açılmaz (açılış animasyonu oynarken) indirilmeye başlar.
+const loadLogin = () => import("@/components/Login");
+const loadCoach = () => import("@/components/coach/CoachApp");
+const loadStudent = () => import("@/components/student/StudentApp");
+const Login = dynamic(loadLogin, { ssr: false });
+const CoachApp = dynamic(loadCoach, { ssr: false });
+const StudentApp = dynamic(loadStudent, { ssr: false });
 
 /** İnternet kesilince üstte ince bir uyarı (istekler sessizce başarısız olmasın, kullanıcı nedenini görsün) */
 function OfflineBar() {
@@ -36,10 +43,22 @@ export default function Home() {
   useEffect(() => {
     applyDemoParam();
     // Oturum bilgisi localStorage'da saklanır; sayfa yenilense de giriş korunur
-    const sync = () => setS(getSession());
+    const sync = () => {
+      const s = getSession();
+      // Ekran paketini hemen istemeye başla; diğer rolün paketi boşta indirilir (çıkış/giriş anında beklemesin)
+      (s ? (s.role === "coach" ? loadCoach : loadStudent) : loadLogin)().catch(() => {});
+      setS(s);
+    };
     sync();
+    const idle = setTimeout(() => {
+      loadLogin().catch(() => {});
+    }, 4000);
     setReady(true);
-    return onAuthChange(sync);
+    const off = onAuthChange(sync);
+    return () => {
+      clearTimeout(idle);
+      off();
+    };
   }, []);
 
   return (

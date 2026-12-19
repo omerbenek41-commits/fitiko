@@ -16,13 +16,14 @@ const CONFIG = {
   // Bu dosya yalnızca senin Google hesabında durur; şifre uygulamada hiçbir yerde gösterilmez.
   // Yönetici: hoca ekler/siler, şifre sıfırlar, tüm hocaları ve öğrencileri görür; ayrıca kendi öğrencileri de olabilir.
   YONETICI_KULLANICI: 'admin',
-  YONETICI_SIFRE: '',        // ← ör. 'GizliSifrem2026' (boş bırakılırsa yönetici girişi kapalı kalır)
+  YONETICI_SIFRE: '',        // ← ör. 'GizliSifrem2026'. Bir kez yazıp dağıttıktan sonra, kodun yeni sürümünü
+                             //   yapıştırırken boş kalsa da son şifren geçerli kalır. Değiştirmek için yenisini yaz.
   TOKEN_DAYS: 30,            // Antrenör oturumunun geçerlilik süresi
   BOOKING_DAYS: 14,          // Öğrencinin kaç gün ilerisi için randevu alabileceği
   MAX_LOGIN_FAILS: 5,        // Bu kadar hatalı girişten sonra 5 dk kilit
 };
 
-const SCHEMA_VERSION = '3';
+const SCHEMA_VERSION = '4';
 
 /** Sekmeler ve sütunlar. Var olan bir sekmede eksik sütunlar sağa eklenir, mevcut veri korunur. */
 const SCHEMA = {
@@ -32,7 +33,7 @@ const SCHEMA = {
   OgunKayitlari: ['Tarih', 'OgrenciID', 'OgunTipi', 'Aciklama', 'Kalori', 'Protein', 'SuLitre', 'KayitID', 'Zaman', 'Foto'],
   Randevular: ['RandevuID', 'OgrenciID', 'Tarih', 'Saat', 'Durum', 'Not', 'DersDusuldu', 'OlusturmaZamani'],
   GelisimLog: ['Tarih', 'OgrenciID', 'Kilo', 'BelOlcusu', 'EnerjiPuani', 'Not', 'ID', 'UykuPuani', 'GogusOlcusu', 'KolOlcusu', 'KalcaOlcusu'],
-  AntrenmanKayitlari: ['Tarih', 'OgrenciID', 'HareketID', 'HareketAdi', 'Tamamlandi', 'Agirlik', 'Zaman'],
+  AntrenmanKayitlari: ['Tarih', 'OgrenciID', 'HareketID', 'HareketAdi', 'Tamamlandi', 'Agirlik', 'Zaman', 'KayitID'],
   Musaitlik: ['Gun', 'Baslangic', 'Bitis', 'SlotDakika', 'HocaID'],
   Hocalar: ['ID', 'AdSoyad', 'KullaniciAdi', 'Telefon', 'Aktif', 'Salt', 'Hash', 'KayitTarihi'],
 };
@@ -76,8 +77,9 @@ function doPost(e) {
 /** Apps Script düzenleyicisinden elle çalıştırılabilir: sekmeleri oluşturur. */
 function setup() {
   ensureSetup_(true);
+  if (CONFIG.YONETICI_SIFRE) setProp_('YS_HASH', sha256_('fitiko-yonetici|' + CONFIG.YONETICI_SIFRE));
   try { photoFolder_(); } catch (e) { /* Drive izni verilmediyse fotoğraf yükleme kapalı kalır */ }
-  return 'Kurulum tamam. Yönetici kullanıcı adı: ' + CONFIG.YONETICI_KULLANICI + (CONFIG.YONETICI_SIFRE ? '' : ' — UYARI: YONETICI_SIFRE boş, önce şifreni yaz.');
+  return 'Kurulum tamam. Yönetici kullanıcı adı: ' + CONFIG.YONETICI_KULLANICI + (CONFIG.YONETICI_SIFRE || prop_('YS_HASH') ? '' : ' — UYARI: YONETICI_SIFRE boş, önce şifreni yaz.');
 }
 
 /** Giriş kilitlendiyse (çok fazla hatalı deneme) düzenleyiciden çalıştır: tüm giriş kilitleri açılır.
@@ -113,7 +115,7 @@ function tumOgrencileriVeHocalariSil() {
     const p = props_();
     const all = p.getProperties();
     Object.keys(all).forEach((k) => { if (k.indexOf('TOK_') === 0 && String(all[k]).split('|')[1] !== ADMIN_ID) p.deleteProperty(k); });
-    setProp_('DATA_VER', Date.now().toString(36) + 'x');
+    bumpVersions_();
     const msg = 'Silindi: ' + counts.Ogrenciler + ' öğrenci, ' + counts.Hocalar + ' hoca ve öğrencilere ait tüm kayıtlar.';
     Logger.log(msg);
     return msg;
@@ -129,6 +131,11 @@ let COACH_ = null; // { id, name, admin } — istek boyunca giriş yapmış hoca
 let PHOTO_ = null; // kilit dışında Drive'a yüklenmiş öğün fotoğrafının adresi (yalnızca sunucu doldurur)
 let PSNAP_ = null; // istek boyunca betik özelliklerinin anlık kopyası (her okuma ayrı bir ağ çağrısı olmasın)
 let REQ_ = {};
+let TOUCH_ = {}; // bu istekte değişen veri kapsamları (önbellek sürümleri bunlara göre yenilenir)
+let WHO_ = null; // öğrenci isteğinde { id, coach } (önbellek anahtarı için)
+
+/** Önbellek anahtarına giren API sürümü: yanıt biçimi değişen bir dağıtımdan sonra eski kayıtlar kullanılmaz */
+const API_VER = '5';
 
 function AppError(msg) { this.userMessage = msg; this.message = msg; }
 function fail_(msg) { throw new AppError(msg); }
@@ -166,8 +173,29 @@ const PRE_LOCK = {
     mealCheck_(d);
     if (d.Foto) PHOTO_ = savePhoto_(d.Foto, ctx.student);
   },
+  // Programdaki hareketi doğrulamak yalnızca okumadır: kilit dışında yapılır
+  'student.logExercise': (d) => { PRE_ITEM_ = findRow_('AntrenmanProgramlari', 'ID', String(d.HareketID || '')); },
 };
-const READ_ONLY = { 'ping': 1, 'coach.dashboard': 1, 'coach.studentDetail': 1, 'coach.details': 1, 'student.dashboard': 1, 'admin.overview': 1 };
+let PRE_ITEM_ = null;
+/** Öğrenci yazmaları kimlik doğrulamasını (Öğrenciler sekmesi okuması) kilit dışında yapar. Öğrencinin kendi satırını
+ *  değiştiren ya da kalan dersine göre karar veren işlemler bu satırı kilit içinde yeniden okur. */
+const STUDENT_ROW_FRESH = { 'student.checkin': 1, 'student.cancelAppointment': 1, 'student.requestAppointment': 1 };
+/** Kilit almadan çalışan işlemler. Giriş de buradadır: öğrenci girişi yalnızca okur, antrenör girişi tek bir
+ *  atomik özellik yazmasıyla oturum açar (önceden giriş, tüm panel verisini kilit altında hazırlayıp diğer
+ *  kullanıcıların kayıtlarını bekletiyordu). */
+const READ_ONLY = { 'ping': 1, 'login': 1, 'coach.dashboard': 1, 'coach.studentDetail': 1, 'coach.details': 1, 'student.dashboard': 1, 'admin.overview': 1 };
+
+/** Ekranların okuduğu sekmeler: "Google Sheets API" gelişmiş hizmeti açıksa hepsi TEK istekte okunur (batchGet).
+ *  Kapalıysa her sekme ayrı okunur (eski davranış). Açmak için: Apps Script > Hizmetler (+) > Google Sheets API > Ekle. */
+const ALL_DATA = ['Ogrenciler', 'AntrenmanProgramlari', 'OgunKayitlari', 'AntrenmanKayitlari', 'GelisimLog', 'Randevular', 'Musaitlik'];
+const NEEDS = {
+  'student.dashboard': ALL_DATA,
+  'coach.dashboard': ALL_DATA,
+  'coach.studentDetail': ALL_DATA.slice(0, 6),
+  'coach.details': ALL_DATA.slice(0, 6),
+  'admin.overview': ['Ogrenciler', 'Hocalar', 'AntrenmanProgramlari', 'OgunKayitlari', 'AntrenmanKayitlari', 'GelisimLog'],
+  'login': ALL_DATA.concat(['Hocalar']),
+};
 
 /** Okuma sonuçları CacheService'te 10 dk tutulur; herhangi bir yazma işlemi DATA_VER'i değiştirip önbelleği geçersiz kılar. */
 const CACHEABLE = { 'coach.dashboard': 1, 'coach.studentDetail': 1, 'coach.details': 1, 'student.dashboard': 1, 'admin.overview': 1 };
@@ -178,6 +206,8 @@ function handle_(req) {
   COACH_ = null;
   PHOTO_ = null;
   PSNAP_ = null;
+  TOUCH_ = {};
+  WHO_ = null;
   REQ_ = req || {};
   try {
     const action = String(REQ_.action || '');
@@ -192,15 +222,34 @@ function handle_(req) {
     };
 
     if (CACHEABLE[action]) {
-      if (action.indexOf('coach.') === 0) auth(); // antrenör jetonu her istekte doğrulanır (ucuz)
+      // Antrenör ve yönetici jetonu her istekte, önbelleğe bakmadan ÖNCE doğrulanır (ucuz: yalnızca özellik okuması).
+      // Önceden yönetici ekranı (admin.overview) jetonsuz bir istekle önbellekten okunabiliyordu.
+      const isStudent = action.indexOf('student.') === 0;
+      let ctx = isStudent ? null : auth();
       const cache = cache_();
-      const key = cache ? cacheKey_(action) : '';
+      const code = isStudent ? String(REQ_.code || '').trim().toUpperCase() : '';
+      // Öğrenci: kod -> (öğrenci, hoca) eşlemesi önbellekte; isabette E-Tablo hiç okunmaz.
+      // Anahtar erişim kodunu ve öğrencinin veri sürümünü içerir; kayıt yalnızca doğrulanmış bir istekle oluşur.
+      if (isStudent && cache && code) {
+        const w = cache.get('who_' + code);
+        if (w) WHO_ = { id: w.split('|')[0], coach: w.split('|')[1] };
+      }
+      let key = cache && (!isStudent || WHO_) ? cacheKey_(action, REQ_.data) : '';
       if (key) {
-        // Öğrenci anahtarı erişim kodunu içerir; kayıt yalnızca doğrulanmış bir istekle ve aynı veri sürümünde oluşur
         const hit = cache.get(key);
         if (hit) return text_('{"ok":true,"data":' + hit + '}');
       }
-      const str = JSON.stringify(fn(REQ_.data || {}, auth()));
+      prefetch_(NEEDS[action]);
+      if (!ctx) ctx = auth();
+      if (isStudent && cache) {
+        const real = ctx.student.ID + '|' + coachOf_(ctx.student);
+        if (!WHO_ || WHO_.id + '|' + WHO_.coach !== real) {
+          WHO_ = { id: ctx.student.ID, coach: coachOf_(ctx.student) };
+          try { cache.put('who_' + code, real, 21600); } catch (e) { /* önemsiz */ }
+          key = cacheKey_(action, REQ_.data);
+        }
+      }
+      const str = JSON.stringify(fn(REQ_.data || {}, ctx));
       if (key && str.length < 95000) {
         try { cache.put(key, str, 600); } catch (e) { /* önbellek dolu: önemsiz */ }
       }
@@ -210,19 +259,38 @@ function handle_(req) {
     const input = REQ_.data || {};
     // Yavaş, kilit gerektirmeyen hazırlık (ör. öğün fotoğrafını Drive'a yüklemek) kilit alınmadan yapılır:
     // birkaç saniyelik yükleme sırasında diğer öğrencilerin ve antrenörün kayıtları beklemez.
-    if (PRE_LOCK[action]) PRE_LOCK[action](input, auth());
-    const run = () => fn(input, auth());
+    PRE_ITEM_ = null;
+    if (action === 'login') prefetch_(NEEDS.login);
+    if (action.indexOf('student.') === 0 || PRE_LOCK[action]) {
+      const pre = auth();
+      if (PRE_LOCK[action]) PRE_LOCK[action](input, pre);
+    }
+    const run = () => {
+      if (STUDENT_ROW_FRESH[action]) invalidate_('Ogrenciler');
+      return fn(input, auth());
+    };
     let fresh;
     const data = READ_ONLY[action] ? run() : withLock_(() => {
       const r = run();
-      if (!NO_BUMP[action]) setProp_('DATA_VER', Date.now().toString(36) + Math.random().toString(36).slice(2, 6));
-      // Ön yüz isterse, yazmadan hemen sonra ekranın güncel verisi aynı yanıtta döner (ikinci istek beklenmez)
-      const rf = REQ_.refresh;
-      if (rf && CACHEABLE[rf.action] && rf.action.split('.')[0] === action.split('.')[0]) {
-        try { fresh = { action: rf.action, data: ACTIONS[rf.action](rf.data || {}, auth()) }; } catch (e) { /* yoksay */ }
-      }
+      if (!NO_BUMP[action]) bumpVersions_();
       return r;
     });
+    // Ön yüz isterse, yazmadan hemen sonra ekranın güncel verisi aynı yanıtta döner (ikinci istek beklenmez).
+    // Kilit bırakıldıktan SONRA hesaplanır: diğer kullanıcıların kayıtları bu okumayı beklemez. Sonuç önbelleğe de
+    // yazılır; ekranın bir sonraki okuması sunucuda hazır bulur.
+    const rf = REQ_.refresh;
+    if (!READ_ONLY[action] && rf && CACHEABLE[rf.action] && rf.action.split('.')[0] === action.split('.')[0]) {
+      try {
+        prefetch_(NEEDS[rf.action]);
+        const c2 = auth();
+        if (c2.student) WHO_ = { id: c2.student.ID, coach: coachOf_(c2.student) };
+        const obj = ACTIONS[rf.action](rf.data || {}, c2);
+        const str = JSON.stringify(obj);
+        fresh = { action: rf.action, data: obj };
+        const cache = cache_();
+        if (cache && str.length < 95000) cache.put(cacheKey_(rf.action, rf.data), str, 600);
+      } catch (e) { /* yoksay: ekran kendi isteğiyle tazelenir */ }
+    }
     return json_(fresh ? { ok: true, data: data === undefined ? null : data, fresh: fresh } : { ok: true, data: data === undefined ? null : data });
   } catch (err) {
     // Kilit dışında yüklenen fotoğraf bir kayda bağlanamadıysa (kilit zaman aşımı, yazma hatası) Drive'da sahipsiz kalmasın
@@ -236,12 +304,58 @@ function cache_() {
   try { return typeof CacheService !== 'undefined' ? CacheService.getScriptCache() : null; } catch (e) { return null; }
 }
 
-function cacheKey_(action) {
-  const now = now_();
-  const parts = [action, prop_('DATA_VER') || '0', today_(), REQ_.code ? String(REQ_.code).toUpperCase() : '', COACH_ ? COACH_.id : '', JSON.stringify(REQ_.data || {})];
-  // Boş randevu saatleri o anki saate bağlı: 10 dakikalık dilimler
-  if (action === 'student.dashboard') parts.push(now.slice(0, 4));
+/** Önbellek anahtarı. Her ekran yalnızca kendi verisinin sürümüne bağlıdır: bir öğrencinin su/öğün kaydı başka
+ *  öğrencilerin ve diğer hocaların önbelleğini geçersiz kılmaz (10 kişi aynı anda kullanırken isabet oranı yüksek kalır).
+ *   VS_<öğrenci>: öğrencinin kendi kayıtları · VC_<hoca>: hocanın paneli · VK_<hoca>: hocanın boş randevu saatleri
+ *   DATA_VER: her yazmada değişir (yönetici ekranı) */
+function cacheKey_(action, data) {
+  const v = (k) => prop_(k) || '0';
+  const parts = [API_VER, action, today_(), REQ_.code ? String(REQ_.code).trim().toUpperCase() : '', COACH_ ? COACH_.id : '', JSON.stringify(data || {})];
+  if (action === 'student.dashboard') {
+    // Boş randevu saatleri o anki saate bağlı: 10 dakikalık dilimler
+    parts.push(now_().slice(0, 4), v('VS_' + WHO_.id), v('VK_' + WHO_.coach));
+  } else if (action === 'coach.studentDetail') parts.push(v('VS_' + (data && data.id)));
+  else if (action === 'coach.dashboard' || action === 'coach.details') parts.push(v('VC_' + COACH_.id));
+  else parts.push(v('DATA_VER'));
   return 'c_' + sha256_(parts.join('|'));
+}
+
+/** Yazılan satırlardan hangi önbellek kapsamlarının değiştiğini kaydeder */
+function touch_(name, objs) {
+  objs.forEach((o) => {
+    if (name === 'Ogrenciler') {
+      const c = coachOf_(o);
+      TOUCH_['VS_' + o.ID] = 1; TOUCH_['VC_' + c] = 1; TOUCH_['VK_' + c] = 1;
+    } else if (name === 'Musaitlik') {
+      const c = o.HocaID || ADMIN_ID;
+      TOUCH_['VC_' + c] = 1; TOUCH_['VK_' + c] = 1;
+    } else if (name === 'Hocalar') {
+      TOUCH_['VC_' + o.ID] = 1;
+    } else if (o.OgrenciID) {
+      TOUCH_['S:' + o.OgrenciID] = Math.max(TOUCH_['S:' + o.OgrenciID] || 0, name === 'Randevular' ? 2 : 1);
+    }
+  });
+}
+
+/** Yazmanın sonunda (kilit içinde) değişen kapsamların sürümlerini tek özellik yazmasıyla yeniler */
+function bumpVersions_() {
+  const v = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const set = { DATA_VER: v };
+  const keys = Object.keys(TOUCH_);
+  const byId = {};
+  if (keys.some((k) => k.indexOf('S:') === 0)) table_('Ogrenciler').rows.forEach((r) => { byId[r.ID] = r; });
+  keys.forEach((k) => {
+    if (k.indexOf('S:') !== 0) { set[k] = v; return; }
+    const id = k.slice(2), st = byId[id];
+    set['VS_' + id] = v;
+    if (st) {
+      set['VC_' + coachOf_(st)] = v;
+      if (TOUCH_[k] === 2) set['VK_' + coachOf_(st)] = v; // randevu: hocanın boş saatleri değişti
+    }
+  });
+  props_().setProperties(set);
+  if (PSNAP_) Object.keys(set).forEach((k) => { PSNAP_[k] = set[k]; });
+  TOUCH_ = {};
 }
 
 function text_(s) { return ContentService.createTextOutput(s).setMimeType(ContentService.MimeType.JSON); }
@@ -282,6 +396,20 @@ function now_() {
 
 let SS_ = null;
 function ss_() { return SS_ || (SS_ = SpreadsheetApp.getActiveSpreadsheet()); }
+const SH_ = {};
+function sheet_(name) { return SH_[name] || (SH_[name] = ss_().getSheetByName(name)); }
+
+/** Bir sekmenin başlık satırı. Her kayıt eklemede tüm sekmeyi okumamak için betik özelliklerinde tutulur
+ *  (kurulumda ve sekme her okunduğunda kendini günceller). */
+function headers_(name) {
+  if (MEMO_[name]) return MEMO_[name].headers;
+  const v = prop_('HDR_' + name);
+  if (v) { try { return JSON.parse(v); } catch (e) { /* bozuk: yeniden okunur */ } }
+  const sh = sheet_(name);
+  const h = sh.getRange(1, 1, 1, Math.max(sh.getLastColumn(), 1)).getValues()[0].map(String);
+  setProp_('HDR_' + name, JSON.stringify(h));
+  return h;
+}
 
 function ensureSetup_(force) {
   if (!force && prop_('SCHEMA_V') === SCHEMA_VERSION) return;
@@ -301,12 +429,16 @@ function ensureSetup_(force) {
       else if (missing.length) sh.getRange(1, existing.length + 1, 1, missing.length).setValues([missing]);
     }
     sh.setFrozenRows(1);
+    // Antrenman kayıtlarına kimlik sütunu eklendiği gün: o güne kadarki kayıtların kimliği yoktur (bir kez tam okumayla bulunur)
+    if (name === 'AntrenmanKayitlari' && !prop_('XID_SINCE')) setProp_('XID_SINCE', sh.getLastRow() > 1 ? today_() : '0000-00-00');
     // Sayı olmayan tüm sütunlar düz metin: Sheets tarih/saat/kod ("8-10", "09:00", "KAYA42") değerlerini
     // otomatik dönüştürmez ve "=" ile başlayan girişler formül olarak çalışmaz.
     const headers = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String);
     headers.forEach((h, i) => {
       if (h && NUMERIC.indexOf(h) === -1) sh.getRange(1, i + 1, sh.getMaxRows(), 1).setNumberFormat('@');
     });
+    setProp_('HDR_' + name, JSON.stringify(headers));
+    SH_[name] = sh;
   });
   setProp_('SCHEMA_V', SCHEMA_VERSION);
 }
@@ -330,29 +462,92 @@ function norm_(h, v) {
 /** Bir sekmeyi nesne dizisi olarak okur (istek boyunca önbelleğe alınır). */
 function table_(name) {
   if (MEMO_[name]) return MEMO_[name];
-  const sh = ss_().getSheetByName(name);
+  const sh = sheet_(name);
   const values = sh.getDataRange().getValues();
   const headers = (values[0] || []).map(String);
-  // Sütun türü bir kez belirlenir (her hücrede NUMERIC/TIME_COLS listesinde arama yapılmasın; büyük sekmelerde belirgin hız)
-  const cols = [];
-  headers.forEach((h, j) => { if (h) cols.push([j, h, NUMERIC.indexOf(h) > -1 ? 1 : TIME_COLS.indexOf(h) > -1 ? 2 : 0]); });
+  const cols = colTypes_(headers);
   const rows = [];
   for (let i = 1; i < values.length; i++) {
-    const r = values[i];
-    let empty = true;
-    for (let j = 0; j < r.length; j++) { if (r[j] !== '' && r[j] !== null) { empty = false; break; } }
-    if (empty) continue;
-    const o = { _row: i + 1 };
-    for (let c = 0; c < cols.length; c++) {
-      const j = cols[c][0], h = cols[c][1], kind = cols[c][2], v = r[j];
-      if (kind === 0 && typeof v === 'string') o[h] = v; // en sık durum: düz metin
-      else if (kind === 1 && typeof v === 'number') o[h] = isFinite(v) ? v : 0;
-      else o[h] = norm_(h, v);
-    }
-    rows.push(o);
+    const o = rowObj_(cols, values[i], i + 1);
+    if (o) rows.push(o);
   }
+  const hj = JSON.stringify(headers);
+  if (prop_('HDR_' + name) !== hj) setProp_('HDR_' + name, hj); // sütunlar elle değiştiyse kayıtlı başlığı düzelt
   MEMO_[name] = { sh: sh, headers: headers, rows: rows };
   return MEMO_[name];
+}
+
+/** Birden çok sekmeyi Sheets API ile tek istekte okuyup istek içi önbelleğe koyar. Hizmet kapalıysa, hata olursa
+ *  veya bir sekmede beklenmeyen biçimde tarih/saat hücresi varsa o sekme normal yoldan okunur. */
+function prefetch_(names) {
+  if (!names || typeof Sheets === 'undefined' || !Sheets.Spreadsheets || prop_('NO_BATCH')) return;
+  const todo = names.filter((n) => !MEMO_[n]);
+  if (todo.length < 2) return;
+  let res;
+  try {
+    res = Sheets.Spreadsheets.Values.batchGet(ssId_(), { ranges: todo.map((n) => "'" + n + "'"), valueRenderOption: 'UNFORMATTED_VALUE', dateTimeRenderOption: 'FORMATTED_STRING' });
+  } catch (e) {
+    return; // API yetkisi yok / kota: normal okuma
+  }
+  (res.valueRanges || []).forEach((vr, i) => {
+    const name = todo[i];
+    const values = vr.values || [];
+    const headers = (values[0] || []).map(String);
+    if (!headers.length) return;
+    const cols = colTypes_(headers);
+    const rows = [];
+    for (let r = 1; r < values.length; r++) {
+      const line = values[r];
+      for (let c = 0; c < cols.length; c++) {
+        const h = cols[c][1], v = line[cols[c][0]];
+        if (v === undefined || v === '') continue;
+        if (DATE_COLS.indexOf(h) > -1 && !/^\d{4}-\d{2}-\d{2}/.test(String(v))) return; // hücre tarih biçiminde: güvenli yol
+        if (TIME_COLS.indexOf(h) > -1 && !/^\d{1,2}:\d{2}$/.test(String(v))) return;
+      }
+      const o = rowObj_(cols, line, r + 1);
+      if (o) rows.push(o);
+    }
+    MEMO_[name] = { headers: headers, rows: rows };
+  });
+}
+function ssId_() {
+  let id = prop_('SS_ID');
+  if (!id) { id = ss_().getId(); setProp_('SS_ID', id); }
+  return id;
+}
+
+/** Sütun türü bir kez belirlenir (her hücrede NUMERIC/TIME_COLS listesinde arama yapılmasın; büyük sekmelerde belirgin hız) */
+function colTypes_(headers) {
+  const cols = [];
+  headers.forEach((h, j) => { if (h) cols.push([j, h, NUMERIC.indexOf(h) > -1 ? 1 : TIME_COLS.indexOf(h) > -1 ? 2 : 0]); });
+  return cols;
+}
+function rowObj_(cols, r, rowNum) {
+  let empty = true;
+  for (let j = 0; j < r.length; j++) { if (r[j] !== '' && r[j] !== null) { empty = false; break; } }
+  if (empty) return null;
+  const o = { _row: rowNum };
+  for (let c = 0; c < cols.length; c++) {
+    const j = cols[c][0], h = cols[c][1], kind = cols[c][2], v = r[j];
+    if (kind === 0 && typeof v === 'string') o[h] = v; // en sık durum: düz metin
+    else if (kind === 1 && typeof v === 'number') o[h] = isFinite(v) ? v : 0;
+    else o[h] = norm_(h, v);
+  }
+  return o;
+}
+
+/** Tek bir kaydı, tüm sekmeyi okumadan kimliğiyle bulur (E-Tablo içinde arama: sekme büyüdükçe yavaşlamaz).
+ *  Bulunan satır { _row, ...alanlar } olarak döner; yoksa null. */
+function findRow_(name, idCol, id) {
+  if (MEMO_[name]) return MEMO_[name].rows.find((r) => r[idCol] === id) || null;
+  const headers = headers_(name);
+  const col = headers.indexOf(idCol) + 1;
+  if (!col || !id) return null;
+  const sh = sheet_(name);
+  const hit = sh.createTextFinder(String(id)).matchEntireCell(true).findAll().filter((c) => c.getColumn() === col && c.getRow() > 1)[0];
+  if (!hit) return null;
+  const o = rowObj_(colTypes_(headers), sh.getRange(hit.getRow(), 1, 1, headers.length).getValues()[0], hit.getRow());
+  return o && o[idCol] === id ? o : null;
 }
 
 /** Bir sekmenin satırlarını öğrenciye göre gruplar (istek boyunca bir kez). Her öğrenci için tüm tabloyu
@@ -374,51 +569,64 @@ function invalidate_(name) {
   MEMO_.__free = null;
 }
 
-function rowOf_(t, obj) { return t.headers.map((h) => (obj[h] === undefined || obj[h] === null ? '' : obj[h])); }
+function rowOf_(headers, obj) { return headers.map((h) => (obj[h] === undefined || obj[h] === null ? '' : obj[h])); }
 
 /** Sekmede yeterli satır yoksa ekler (yeni E-Tablo sekmeleri 1000 satırla başlar). */
-function ensureRows_(t, lastRow) {
-  const max = t.sh.getMaxRows();
+function ensureRows_(sh, headers, lastRow) {
+  const max = sh.getMaxRows();
   if (lastRow <= max) return;
   const add = lastRow - max + 1000;
-  t.sh.insertRowsAfter(max, add);
-  t.headers.forEach((h, i) => {
-    if (h && NUMERIC.indexOf(h) === -1) t.sh.getRange(max + 1, i + 1, add, 1).setNumberFormat('@');
+  sh.insertRowsAfter(max, add);
+  headers.forEach((h, i) => {
+    if (h && NUMERIC.indexOf(h) === -1) sh.getRange(max + 1, i + 1, add, 1).setNumberFormat('@');
   });
 }
 
+/** Kayıt ekler. Sekmenin tamamı okunmaz: başlıklar kayıtlı, son satır tek çağrıyla bulunur. Satır yetmezse
+ *  (nadir) sekme büyütülüp yeniden denenir. */
 function insert_(name, objs) {
   if (!objs.length) return;
-  const t = table_(name);
-  const start = t.sh.getLastRow() + 1;
-  ensureRows_(t, start + objs.length - 1);
-  t.sh.getRange(start, 1, objs.length, t.headers.length).setValues(objs.map((o) => rowOf_(t, o)));
+  const headers = headers_(name);
+  const sh = sheet_(name);
+  const start = sh.getLastRow() + 1;
+  const values = objs.map((o) => rowOf_(headers, o));
+  try {
+    sh.getRange(start, 1, objs.length, headers.length).setValues(values);
+  } catch (e) {
+    ensureRows_(sh, headers, start + objs.length - 1);
+    sh.getRange(start, 1, objs.length, headers.length).setValues(values);
+  }
+  touch_(name, objs);
   invalidate_(name);
 }
 
 function update_(name, obj) {
-  const t = table_(name);
-  t.sh.getRange(obj._row, 1, 1, t.headers.length).setValues([rowOf_(t, obj)]);
+  const headers = headers_(name);
+  sheet_(name).getRange(obj._row, 1, 1, headers.length).setValues([rowOf_(headers, obj)]);
+  touch_(name, [obj]);
   MEMO_.__free = null; // nesne yerinde güncellendi; gruplanmış satırlar aynı nesneleri gösterir
 }
 
 function delete_(name, objs) {
   if (!objs.length) return;
-  const t = table_(name);
+  touch_(name, objs);
   if (objs.length <= 2) {
-    objs.map((o) => o._row).sort((a, b) => b - a).forEach((r) => t.sh.deleteRow(r));
-  } else {
-    // Çok satır silinirken her satır ayrı bir E-Tablo çağrısı olmasın: kalan satırlar tek seferde yeniden yazılır
-    const del = {};
-    objs.forEach((o) => { del[o._row] = 1; });
-    const last = t.sh.getLastRow();
-    if (last >= 2) {
-      const width = Math.max(t.headers.length, t.sh.getLastColumn());
-      const range = t.sh.getRange(2, 1, last - 1, width);
-      const keep = range.getValues().filter((_, i) => !del[i + 2]);
-      range.clearContent();
-      if (keep.length) t.sh.getRange(2, 1, keep.length, width).setValues(keep);
-    }
+    const sh = sheet_(name);
+    objs.map((o) => o._row).sort((a, b) => b - a).forEach((r) => sh.deleteRow(r));
+    invalidate_(name);
+    return;
+  }
+  // Çok satır silinirken her satır ayrı bir E-Tablo çağrısı olmasın: kalan satırlar tek seferde yeniden yazılır
+  const sh = sheet_(name);
+  const del = {};
+  objs.forEach((o) => { del[o._row] = 1; });
+  const last = sh.getLastRow();
+  if (last >= 2) {
+    const width = Math.max(headers_(name).length, sh.getLastColumn());
+    const range = sh.getRange(2, 1, last - 1, width);
+    const keep = range.getValues().filter((_, i) => !del[i + 2]);
+    range.clearContent();
+    if (keep.length) sh.getRange(2, 1, keep.length, width).setValues(keep);
   }
   invalidate_(name);
 }
@@ -523,8 +731,12 @@ function login_(d) {
     if (Date.now() < lockUntil) fail_('Çok fazla hatalı deneme. ' + Math.ceil((lockUntil - Date.now()) / 60000) + ' dakika sonra tekrar deneyin.');
     let who;
     if (isAdminUser) {
-      if (!CONFIG.YONETICI_SIFRE) fail_('Yönetici şifresi henüz ayarlanmamış. Code.gs içindeki YONETICI_SIFRE satırına şifreni yazıp yeni sürüm olarak dağıt.');
-      if (pass !== String(CONFIG.YONETICI_SIFRE)) failLogin_(user);
+      // Şifre Code.gs'deki satırdan gelir; özeti betik özelliklerinde de tutulur. Böylece Code.gs'nin yeni sürümü
+      // yapıştırılıp satır boş kalsa bile yönetici girişi bozulmaz (yeni şifre yazılırsa o geçerli olur).
+      const adminHash = (p) => sha256_('fitiko-yonetici|' + p);
+      if (CONFIG.YONETICI_SIFRE && prop_('YS_HASH') !== adminHash(String(CONFIG.YONETICI_SIFRE))) setProp_('YS_HASH', adminHash(String(CONFIG.YONETICI_SIFRE)));
+      if (!CONFIG.YONETICI_SIFRE && !prop_('YS_HASH')) fail_('Yönetici şifresi henüz ayarlanmamış. Code.gs içindeki YONETICI_SIFRE satırına şifreni yazıp yeni sürüm olarak dağıt.');
+      if (CONFIG.YONETICI_SIFRE ? pass !== String(CONFIG.YONETICI_SIFRE) : adminHash(pass) !== prop_('YS_HASH')) failLogin_(user);
       who = { id: ADMIN_ID, name: CONFIG.YONETICI_KULLANICI, admin: true };
     } else {
       if (!checkPassword_({ salt: h.Salt, hash: h.Hash }, pass)) failLogin_(user);
@@ -533,7 +745,7 @@ function login_(d) {
     }
     const token = id_('t') + id_('') + id_('');
     const set = {};
-    set['TOK_' + token] = [Date.now() + CONFIG.TOKEN_DAYS * 86400000, who.id, who.admin ? 1 : 0].join('|');
+    set['TOK_' + token] = [Date.now() + CONFIG.TOKEN_DAYS * 86400000, who.id, who.admin ? 1 : 0, encodeURIComponent(who.name || '')].join('|');
     if (prop_('LF_' + user) && prop_('LF_' + user) !== '0') set['LF_' + user] = '0';
     props_().setProperties(set); // tek yazma çağrısı
     cleanupTokens_();
@@ -574,7 +786,9 @@ function requireCoach_(token) {
   const v = token ? String(prop_('TOK_' + token) || '') : '';
   const parts = v.split('|');
   if (parts.length < 3 || Number(parts[0]) < Date.now()) fail_('AUTH: Oturum süresi doldu, tekrar giriş yapın.');
-  COACH_ = { id: parts[1], admin: parts[2] === '1', name: parts[1] === ADMIN_ID ? CONFIG.YONETICI_KULLANICI : '' };
+  let name = parts[1] === ADMIN_ID ? CONFIG.YONETICI_KULLANICI : '';
+  if (!name && parts[3]) { try { name = decodeURIComponent(parts[3]); } catch (e) { /* eski oturum: adı sekmeden okunur */ } }
+  COACH_ = { id: parts[1], admin: parts[2] === '1', name: name };
   return { coach: true };
 }
 
@@ -686,6 +900,7 @@ function adminDeleteCoach_(d) {
   const h = table_('Hocalar').rows.find((r) => r.ID === d.id);
   if (!h) fail_('Hoca bulunamadı.');
   const moved = table_('Ogrenciler').rows.filter((r) => r.HocaID === h.ID);
+  touch_('Ogrenciler', moved);
   moved.forEach((r) => { r.HocaID = ''; update_('Ogrenciler', r); });
   const slots = table_('Musaitlik').rows.filter((r) => r.HocaID === h.ID);
   if (slots.length) delete_('Musaitlik', slots);
@@ -700,6 +915,7 @@ function adminMoveStudent_(d) {
   if (!st) fail_('Öğrenci bulunamadı.');
   const to = d.coachId || ADMIN_ID;
   if (to !== ADMIN_ID && !table_('Hocalar').rows.some((r) => r.ID === to)) fail_('Hoca bulunamadı.');
+  touch_('Ogrenciler', [st]); // eski hocanın paneli ve boş saatleri de değişir
   st.HocaID = to === ADMIN_ID ? '' : to;
   update_('Ogrenciler', st);
   return { ok: true };
@@ -1106,39 +1322,58 @@ function studentDeleteMeal_(d, ctx) {
   return true;
 }
 
-/** Su: +ml ekler; -ml en son eklenen su kaydını geri alır. Günlük toplamı (litre) döner. */
+/** Su: +ml ekler; -ml geri alır. Su, öğrenci başına günde tek satırdır ve satırın kimliği öğrenci + tarihten
+ *  türetilir: satır, sekmenin tamamı okunmadan doğrudan bulunur (sekme büyüdükçe her bardak yavaşlamaz).
+ *  O günün su toplamını (litre) döner. */
 function studentWater_(d, ctx) {
+  const st = ctx.student;
   const date = isYmd_(d.Tarih) ? d.Tarih : today_();
   const ml = Math.round(num_(d.ml, -2000, 2000, 250));
-  const mineToday = () => table_('OgunKayitlari').rows.filter((m) => m.OgrenciID === ctx.student.ID && m.Tarih === date && m.OgunTipi === 'Su');
-  // Su, öğrenci başına günde tek satırda toplanır (her bardak ayrı satır olunca sekme hızla büyüyor ve her istek
-  // yavaşlıyordu). Eski sürümden kalan çoklu su satırları da toplamda sayılmaya devam eder.
-  const list = mineToday().sort((a, b) => String(a.Zaman).localeCompare(String(b.Zaman)));
-  const last = list[list.length - 1];
+  const wid = 'w_' + st.ID + '_' + date;
+  let row = findRow_('OgunKayitlari', 'KayitID', wid);
+  // Eski sürümden kalan (rastgele kimlikli) su satırları: yalnızca geri almada ve o gün için yeni satır yoksa aranır
+  let legacy = [];
+  if (!row && ml < 0) {
+    legacy = table_('OgunKayitlari').rows.filter((m) => m.OgrenciID === st.ID && m.Tarih === date && m.OgunTipi === 'Su')
+      .sort((a, b) => String(a.Zaman).localeCompare(String(b.Zaman)));
+    row = legacy.pop() || null;
+  }
   const setWater = (r, litre) => {
     r.SuLitre = Math.round(litre * 1000) / 1000;
     r.Aciklama = Math.round(r.SuLitre * 1000) + ' ml su';
     r.Zaman = stamp_();
     update_('OgunKayitlari', r);
   };
+  let total = 0;
   if (ml > 0) {
-    if (last) setWater(last, last.SuLitre + ml / 1000);
-    else insert_('OgunKayitlari', [{ KayitID: id_('w'), Tarih: date, OgrenciID: ctx.student.ID, OgunTipi: 'Su', Aciklama: ml + ' ml su', Kalori: 0, Protein: 0, SuLitre: ml / 1000, Zaman: stamp_() }]);
-  } else if (ml < 0 && last) {
-    const left = last.SuLitre + ml / 1000;
-    if (left > 0.0005) setWater(last, left);
-    else delete_('OgunKayitlari', [last]);
-  }
-  return Math.round(mineToday().reduce((s, m) => s + m.SuLitre, 0) * 1000) / 1000;
+    if (row) { setWater(row, row.SuLitre + ml / 1000); total = row.SuLitre; }
+    else {
+      insert_('OgunKayitlari', [{ KayitID: wid, Tarih: date, OgrenciID: st.ID, OgunTipi: 'Su', Aciklama: ml + ' ml su', Kalori: 0, Protein: 0, SuLitre: ml / 1000, Zaman: stamp_() }]);
+      total = ml / 1000;
+    }
+  } else if (ml < 0 && row) {
+    const left = row.SuLitre + ml / 1000;
+    if (left > 0.0005) { setWater(row, left); total = row.SuLitre; }
+    else delete_('OgunKayitlari', [row]);
+  } else if (row) total = row.SuLitre;
+  total += legacy.reduce((a, m) => a + m.SuLitre, 0);
+  return Math.round(total * 1000) / 1000;
 }
 
+/** Antrenman kaydı: öğrenci + gün + hareket başına tek satır, kimliği bunlardan türetilir (tam okuma gerekmez).
+ *  Kimlik sütunundan önceki günlere ait eski kayıtlar bir kez tam okumayla bulunur. */
 function studentLogExercise_(d, ctx) {
   const st = ctx.student;
-  const item = table_('AntrenmanProgramlari').rows.find((r) => r.ID === d.HareketID && r.OgrenciID === st.ID);
-  if (!item) fail_('Hareket programda bulunamadı.');
+  const item = PRE_ITEM_ || findRow_('AntrenmanProgramlari', 'ID', String(d.HareketID || ''));
+  if (!item || item.OgrenciID !== st.ID) fail_('Hareket programda bulunamadı.');
   const date = isYmd_(d.Tarih) ? d.Tarih : today_();
-  const existing = table_('AntrenmanKayitlari').rows.find((r) => r.OgrenciID === st.ID && r.Tarih === date && r.HareketID === item.ID);
+  const xid = 'x_' + st.ID + '_' + date + '_' + item.ID;
+  let existing = findRow_('AntrenmanKayitlari', 'KayitID', xid);
+  if (!existing && date <= (prop_('XID_SINCE') || '0000')) {
+    existing = table_('AntrenmanKayitlari').rows.find((r) => r.OgrenciID === st.ID && r.Tarih === date && r.HareketID === item.ID) || null;
+  }
   const o = existing || { Tarih: date, OgrenciID: st.ID, HareketID: item.ID };
+  o.KayitID = xid;
   o.HareketAdi = item.HareketAdi;
   o.Tamamlandi = d.Tamamlandi ? 1 : 0;
   o.Agirlik = String(d.Agirlik || '').slice(0, 400);

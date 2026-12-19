@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "test": "node scripts/test-backend.mjs"
+    "test": "node scripts/test-backend.mjs && SHEETS_API=1 node scripts/test-backend.mjs",
+    "sim": "node scripts/sim-10-users.mjs"
   },
   "dependencies": {
     "next": "14.2.15",

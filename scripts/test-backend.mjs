@@ -6,7 +6,8 @@ import { seedDemo } from "../lib/demoSeed.mjs";
 
 // Yönetici şifresini kullanıcı Code.gs'ye kendisi yazar; testte örnek bir şifre verilir
 const src = readFileSync(new URL("../apps-script/Code.gs", import.meta.url), "utf8") + "\n;CONFIG.YONETICI_SIFRE = 'admin123';";
-const rt = createGasRuntime(src, { load: () => null, save: () => {} });
+// SHEETS_API=1: "Google Sheets API" gelişmiş hizmeti açıkken (toplu okuma) aynı testler
+const rt = createGasRuntime(src, { load: () => null, save: () => {} }, { sheetsApi: !!process.env.SHEETS_API });
 const pad = (n) => String(n).padStart(2, "0");
 const d = new Date();
 const today = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -79,7 +80,24 @@ assert.equal(stu("KAYA42", "student.water", { Tarih: today, ml: -250 }).data, 0.
   const before = stu("KAYA42", "student.dashboard", { date: y }).data.meals.filter((x) => x.OgunTipi === "Su").reduce((a, x) => a + x.SuLitre, 0);
   rt.state.sheets.OgunKayitlari.push([y, sd.student.ID, "Su", "250 ml su", 0, 0, 0.25, "wold1", y + "T08:00:00Z", ""], [y, sd.student.ID, "Su", "250 ml su", 0, 0, 0.25, "wold2", y + "T09:00:00Z", ""]);
   rt.state.props.DATA_VER = "t" + Math.random();
-  assert.equal(stu("KAYA42", "student.water", { Tarih: y, ml: 250 }).data, Math.round((before + 0.75) * 1000) / 1000);
+  assert.ok(stu("KAYA42", "student.water", { Tarih: y, ml: 250 }).ok);
+  const dayWater = () => Math.round(stu("KAYA42", "student.dashboard", { date: y }).data.meals.filter((x) => x.OgunTipi === "Su").reduce((a, x) => a + x.SuLitre, 0) * 1000) / 1000;
+  assert.equal(dayWater(), Math.round((before + 0.75) * 1000) / 1000, "eski satırlar toplamda sayılır");
+  // Geri alma: önce bu sürümün satırından düşer; o satır bitince eski satırlardan
+  const rowsOfDay = () => rt.state.sheets.OgunKayitlari.filter((r) => r[0] === y && r[1] === sd.student.ID && r[2] === "Su").length;
+  for (let i = 0; i < 40 && dayWater() > 0; i++) stu("KAYA42", "student.water", { Tarih: y, ml: -250 });
+  assert.equal(dayWater(), 0, "tüm su geri alınabilmeli (eski satırlar dahil)");
+  assert.equal(rowsOfDay(), 0);
+}
+
+// Su ve antrenman kaydı sekmeyi baştan okumadan, türetilmiş kimlikle tek satırda tutulur
+{
+  const before = rt.state.sheets.OgunKayitlari.length;
+  stu("KAYA42", "student.water", { Tarih: today, ml: 250 });
+  stu("KAYA42", "student.water", { Tarih: today, ml: 250 });
+  const wrows = rt.state.sheets.OgunKayitlari.filter((r) => r[0] === today && r[1] === sd.student.ID && r[2] === "Su");
+  assert.equal(wrows.length, 1, "günde tek su satırı");
+  assert.ok(rt.state.sheets.OgunKayitlari.length <= before + 1);
 }
 
 // Son 14 günün kayıtları dashboard'da: ön yüz gün değiştirirken sunucuyu beklemez
@@ -326,3 +344,14 @@ assert.deepEqual(Object.keys(rt.state.sheets).sort(), ["AntrenmanKayitlari", "An
   assert.equal(call({ action: "login", data: { role: "student", code: "KAYA42" } }).ok, false);
 }
 console.log("Tüm backend testleri geçti ✔");
+
+// Code.gs'nin yeni sürümü yapıştırılıp YONETICI_SIFRE satırı boş kalsa da yönetici girişi çalışmaya devam eder
+{
+  const src2 = readFileSync(new URL("../apps-script/Code.gs", import.meta.url), "utf8");
+  const state = JSON.parse(JSON.stringify(rt.state));
+  const rt2 = createGasRuntime(src2, { load: () => state, save: () => {} });
+  const r1 = rt2.call({ today, now: "06:00", action: "login", data: { role: "coach", username: "admin", password: "admin123" } });
+  assert.ok(r1.ok, "boş YONETICI_SIFRE ile son şifre geçerli kalmalı: " + r1.error);
+  assert.equal(rt2.call({ today, now: "06:00", action: "login", data: { role: "coach", username: "admin", password: "yanlis" } }).ok, false);
+  console.log("Yönetici şifresi yeni sürümde korunuyor ✔");
+}

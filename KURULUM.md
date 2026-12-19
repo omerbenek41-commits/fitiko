@@ -57,6 +57,14 @@ Bu adımları sırayla yap. Her adımda ne göreceğin de yazıyor.
 
 ---
 
+## ADIM 5b (önerilir): Hızlandırmayı aç — Google Sheets API
+Ekranlar tüm sekmeleri tek istekte okur; panel açılışı yaklaşık 2 kat hızlanır. Açmazsan uygulama yine çalışır.
+1. Apps Script'te sol menüde **Hizmetler**'in yanındaki **+**'ya bas.
+2. Listeden **Google Sheets API**'yi seç → **Ekle**.
+3. **setup**'ı bir kez daha çalıştır; izin isterse **İzin ver**.
+
+---
+
 ## ADIM 6: İnternete yayınla
 1. Apps Script sekmesine geri dön.
 2. Sağ üstteki mavi **Dağıt** düğmesine tıkla → **Yeni dağıtım**.

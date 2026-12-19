@@ -176,11 +176,11 @@ export function resetDemo() {
 // ---------- Ana çağrı ----------
 export function api<T = any>(action: string, data: Record<string, unknown> = {}): Promise<T> {
   if (READS.has(action)) return send<T>(action, data);
-  seq++;
+  const mine = ++seq;
   pending++;
   const p = chain.then(
-    () => send<T>(action, data),
-    () => send<T>(action, data)
+    () => send<T>(action, data, mine),
+    () => send<T>(action, data, mine)
   );
   chain = p.catch(() => undefined).finally(() => pending--);
   return p;
@@ -196,7 +196,10 @@ export async function load<T>(action: string, data: Record<string, unknown> = {}
   return { data: r, stale };
 }
 
-async function send<T>(action: string, data: Record<string, unknown>): Promise<T> {
+/** wseq: yazmanın sıra numarası. Ekranın taze verisi yalnızca son yazma için istenir ve uygulanır: hızlı art arda
+ *  dokunuşlarda (ör. 3 bardak su) aradaki yanıtlar ekrandaki iyimser değeri geriye almaz (sayaç zıplamaz) ve
+ *  sunucu her dokunuşta tüm paneli yeniden hesaplamaz. */
+async function send<T>(action: string, data: Record<string, unknown>, wseq = 0): Promise<T> {
   const conn = getConn();
   if (!conn) throw new Error("Uygulama henüz kurulmamış.");
   const s = getSession();
@@ -209,7 +212,7 @@ async function send<T>(action: string, data: Record<string, unknown>): Promise<T
     code: s?.role === "student" ? s.code : undefined,
     refresh: undefined as { action: string; data: Record<string, unknown> } | undefined,
   };
-  if (!READS.has(action)) {
+  if (!READS.has(action) && wseq === seq) {
     const prefix = action.split(".")[0];
     for (let i = views.length - 1; i >= 0; i--) {
       if (views[i].action.split(".")[0] === prefix) {
@@ -248,7 +251,7 @@ async function send<T>(action: string, data: Record<string, unknown>): Promise<T
     }
     throw new Error(msg.replace(/^AUTH:\s*/, ""));
   }
-  if (res.fresh && req.refresh) {
+  if (res.fresh && req.refresh && wseq === seq) {
     const key = cacheKey(res.fresh.action, req.refresh.data || {});
     remember(key, res.fresh.data);
     freshAt.set(key, Date.now());
