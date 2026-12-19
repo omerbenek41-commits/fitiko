@@ -1,6 +1,6 @@
 "use client";
 import { ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import { cacheKey, load, peek, remember } from "@/lib/api";
+import { cacheKey, justRefreshed, load, onData, peek, registerView, remember } from "@/lib/api";
 import { IX } from "./icons";
 
 export function Ring({ v, max, color, label, size = 84, stroke = 10, children, track = "#232826" }: { v: number; max: number; color: string; label?: string; size?: number; stroke?: number; children?: ReactNode; track?: string }) {
@@ -46,7 +46,7 @@ export function Sheet({ title, onClose, children }: { title: string; onClose: ()
     };
   }, [onClose]);
   return (
-    <div className="sheet-bg fixed inset-0 z-30 flex items-end justify-center bg-black/70 backdrop-blur-[2px] lg:items-center lg:p-6" onClick={onClose}>
+    <div className="sheet-bg fixed inset-0 z-30 flex items-end justify-center bg-black/75 lg:items-center lg:p-6" onClick={onClose}>
       <div className="sheet-up flex max-h-[calc(100dvh-env(safe-area-inset-top)-0.5rem)] w-full max-w-2xl flex-col rounded-t-[28px] border-t border-neutral-800 bg-neutral-900 lg:max-h-[88vh] lg:max-w-xl lg:rounded-[28px] lg:border lg:shadow-2xl" onClick={(e) => e.stopPropagation()}>
         <div className="mx-auto mt-2 h-1.5 w-10 rounded-full bg-neutral-700 lg:invisible" />
         <div className="flex items-center justify-between px-4 pb-2 pt-2">
@@ -211,6 +211,15 @@ export function useCached<T>(action: string, params: Record<string, unknown> = {
 
   const reload = useCallback(async (silent = true) => {
     const { action, params, key } = ref.current;
+    // Az önce bir kaydetme yanıtıyla güncel veri geldiyse tekrar sormaya gerek yok
+    if (justRefreshed(key)) {
+      const v = peek<T>(key);
+      if (v) {
+        setData(v);
+        setLoading(false);
+        return;
+      }
+    }
     if (!silent) setLoading(true);
     try {
       const r = await load<T>(action, params);
@@ -231,6 +240,19 @@ export function useCached<T>(action: string, params: Record<string, unknown> = {
     reload();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, reload]);
+
+  // Bu ekran "açık ekran" olarak kaydedilir: kaydetme istekleri güncel veriyi aynı yanıtta ister
+  useEffect(() => registerView(action, params), [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(
+    () =>
+      onData((k) => {
+        if (k === ref.current.key) {
+          const v = peek<T>(k);
+          if (v) setData(v);
+        }
+      }),
+    []
+  );
 
   // Ekrandaki yerel değişiklikler (ör. kaydedilen program) önbelleğe de yazılır
   const set = useCallback((d: T) => {
@@ -384,7 +406,7 @@ export function BottomNav<T extends string>({ items, value, onChange, className 
   if (kb) return null;
   return (
     <nav
-      className={`bottom-nav fixed bottom-0 left-0 right-0 z-20 mx-auto grid max-w-2xl border-t border-white/5 bg-[#0d0f0e]/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl ${className}`}
+      className={`bottom-nav fixed bottom-0 left-0 right-0 z-20 mx-auto grid max-w-2xl border-t border-white/5 bg-[#0d0f0e] pb-[env(safe-area-inset-bottom)] ${className}`}
       // minmax(0,1fr): sütunlar etiket uzunluğundan bağımsız olarak her zaman eşit genişlikte kalır
       style={{ gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` }}
     >

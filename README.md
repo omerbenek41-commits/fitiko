@@ -9,7 +9,8 @@ Bireysel bir fitness antrenörünün öğrencilerini yönettiği; öğrencilerin
 ## Giriş sistemi
 | Rol | Giriş | Notlar |
 |---|---|---|
-| Antrenör (Admin) | Kullanıcı adı + şifre (varsayılan `admin` / `admin123`) | Zorunlu şifre değişikliği yoktur; istersen Ayarlar'dan değiştirirsin. Şifre SHA-256 + tuz ile saklanır, düz metin tutulmaz. Başarılı girişte 30 gün geçerli oturum anahtarı verilir; 5 hatalı denemede 5 dk kilit. **Ayarlar → Hesap bilgileri**'nden değiştirilir (diğer cihazlardaki oturumlar kapanır). |
+| Yönetici | Kullanıcı adı + şifre: `Code.gs` içindeki `YONETICI_KULLANICI` / `YONETICI_SIFRE` satırlarına kendin yazarsın | Hoca ekler/düzenler/pasifleştirir/siler, tüm hocaları ve öğrencilerini görür, öğrenciyi hocalar arasında taşır; kendi öğrencileri de olabilir. Şifre uygulamada hiçbir yerde gösterilmez. |
+| Hoca | Yöneticinin verdiği kullanıcı adı + şifre | Yalnızca kendi öğrencilerini, randevularını ve müsaitliğini görür. Şifresini Ayarlar'dan değiştirebilir. Şifre SHA-256 + tuz ile saklanır. |
 | Öğrenci | Antrenörün verdiği 6 haneli erişim kodu (ör. `KAYA42`) | Şifre yok. Kod boş bırakılırsa soyadından otomatik üretilir. |
 
 Oturum bilgisi tarayıcının `localStorage` alanında saklanır.
@@ -61,7 +62,8 @@ Tarih/saat/kod sütunları düz metin biçimindedir; Sheets bunları otomatik ta
 > **Öğün fotoğrafları:** Fotoğraflar E-Tablonun sahibinin Google Drive'ında “Fitiko Öğün Fotoğrafları” klasörüne kaydedilir (bağlantıya sahip olan görüntüleyebilir). Bu sürüme güncellerken `Code.gs`'yi yapıştırdıktan sonra düzenleyicide **`setup`'ı bir kez çalıştırıp Drive iznini ver**, sonra yeni sürüm olarak dağıt. Fotoğraflar tarayıcıda ~1080 px JPEG'e küçültülerek gönderilir.
 
 > `Code.gs`'yi sonradan değiştirirsen: **Dağıt → Dağıtımları yönet → ✏️ Düzenle → Sürüm: Yeni sürüm → Dağıt**. Böylece URL değişmez.
-> Şifreni unutursan düzenleyicide `resetAdminLogin` fonksiyonunu çalıştır: giriş `admin` / `admin123` olur.
+> Yönetici şifresi `Code.gs`'deki `YONETICI_SIFRE` satırıdır. Çok fazla hatalı deneme nedeniyle giriş kilitlenirse düzenleyicide `resetAdminLogin` fonksiyonunu çalıştır.
+> Tüm öğrencileri, hocaları ve kayıtlarını silmek için (geri alınamaz) düzenleyicide `tumOgrencileriVeHocalariSil` fonksiyonunu çalıştır.
 
 ### 2) Ön yüz
 ```bash
@@ -77,7 +79,7 @@ npm run build        # statik çıktı: out/
 - Telefonda tarayıcı menüsünden **Ana ekrana ekle** ile uygulama gibi kullanılır (PWA).
 
 ### 3) İlk kullanım
-1. **Antrenörüm** sekmesinden `admin` / `admin123` ile gir → **Ayarlar**'dan haftalık müsaitliğini kaydet.
+1. `Code.gs`'de `YONETICI_SIFRE` satırına şifreni yaz, dağıt. **Antrenörüm** sekmesinden yönetici olarak gir → **Hocalar**'dan hoca ekle, **Ayarlar**'dan haftalık müsaitliğini kaydet.
 2. **+ Öğrenci** ile öğrenci ekle, oluşan 6 haneli kodu öğrenciye gönder (📤 Paylaş).
 3. Öğrencinin kartına dokun → **Program** ve **Beslenme** sekmelerinden planını yaz.
 4. Öğrenci kodu ile girip öğün/su/antrenman/randevu/check-in girer; sen öğrenci listesinden günlük durumu izlersin.

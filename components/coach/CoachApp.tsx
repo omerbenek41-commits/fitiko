@@ -8,9 +8,10 @@ import StudentDetail from "./StudentDetail";
 import StudentForm from "./StudentForm";
 import NewAppointment, { initials } from "./NewAppointment";
 import { MonthCalendar, type Dot } from "../Calendar";
-import { IAlert, IBolt, ICalendar, IChevR, IClock, IDrop, IDumbbell, IFood, ILogout, IPlus, ISearch, ISettings, ITicket, ITrend, IUsers } from "../icons";
+import AdminPanel from "./AdminPanel";
+import { IAlert, IBolt, IShield, ICalendar, IChevR, IClock, IDrop, IDumbbell, IFood, ILogout, IPlus, ISearch, ISettings, ITicket, ITrend, IUsers } from "../icons";
 
-type Tab = "students" | "appts" | "settings";
+type Tab = "students" | "appts" | "coaches" | "settings";
 
 export default function CoachApp() {
   const { data, setData, error, loading, reload } = useCached<CoachDashboard>("coach.dashboard");
@@ -38,6 +39,7 @@ export default function CoachApp() {
   const nav: [Tab, ReactNode, string, number?][] = [
     ["students", <IUsers key="s" />, "Öğrenciler"],
     ["appts", <ICalendar key="a" />, "Randevular", pending],
+    ...(data?.isAdmin ? ([["coaches", <IShield key="h" />, "Hocalar"]] as [Tab, ReactNode, string, number?][]) : []),
     ["settings", <ISettings key="t" />, "Ayarlar"],
   ];
   const go = (t: Tab) => {
@@ -47,7 +49,7 @@ export default function CoachApp() {
 
   return (
     <div className="min-h-dvh">
-      <Sidebar items={nav} value={open ? "students" : tab} onChange={go} username={data?.username} />
+      <Sidebar items={nav} value={open ? "students" : tab} onChange={go} username={data?.username} isAdmin={!!data?.isAdmin} />
       <main className="pb-24 lg:pb-10 lg:pl-64">
         <div className="mx-auto max-w-2xl lg:max-w-5xl lg:px-4">
           {open ? (
@@ -66,6 +68,7 @@ export default function CoachApp() {
             <div key={tab} className="screen-in p-4 lg:py-8">
               {tab === "students" && <Students data={data} onOpen={setOpen} reload={() => reload(true)} goAppts={() => setTab("appts")} />}
               {tab === "appts" && <Appointments data={data} reload={() => reload(true)} onUpdate={(appointments) => setData({ ...data, appointments })} />}
+              {tab === "coaches" && data.isAdmin && <AdminPanel />}
               {tab === "settings" && <Settings data={data} onAvail={(availability) => setData({ ...data, availability })} />}
             </div>
           )}
@@ -77,7 +80,7 @@ export default function CoachApp() {
 }
 
 /** Masaüstü (geniş ekran) sol menü */
-function Sidebar({ items, value, onChange, username }: { items: [Tab, ReactNode, string, number?][]; value: Tab; onChange: (t: Tab) => void; username?: string }) {
+function Sidebar({ items, value, onChange, username, isAdmin }: { items: [Tab, ReactNode, string, number?][]; value: Tab; onChange: (t: Tab) => void; username?: string; isAdmin?: boolean }) {
   const demo = getConn()?.mode === "demo";
   return (
     <aside className="fixed inset-y-0 left-0 z-20 hidden w-64 flex-col border-r border-white/[0.06] bg-[#0a0c0b] px-4 py-6 lg:flex">
@@ -106,7 +109,7 @@ function Sidebar({ items, value, onChange, username }: { items: [Tab, ReactNode,
         <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-gradient-to-br from-g to-emerald-700 font-black text-black">{(username || "A").charAt(0).toLocaleUpperCase("tr")}</span>
         <div className="min-w-0 flex-1">
           <b className="block truncate text-sm">{username || "Antrenör"}</b>
-          <span className="text-xs text-neutral-500">Antrenör</span>
+          <span className="text-xs text-neutral-500">{isAdmin ? "Yönetici" : "Hoca"}</span>
         </div>
         <button className="grid h-8 w-8 place-items-center rounded-lg text-neutral-400 hover:bg-white/5 hover:text-white" onClick={() => confirm("Çıkış yapılsın mı?") && setSession(null)} aria-label="Çıkış yap" title="Çıkış yap">
           <ILogout size={18} />
@@ -353,7 +356,7 @@ function StudentCard({ s, flagged, onOpen }: { s: StudentRow; flagged: boolean; 
   const c = compliance(d);
   const pill = "flex items-center justify-center gap-1 rounded-lg px-1.5 py-1.5 text-center";
   return (
-    <button className="card mb-0 block w-full text-left transition hover:border-white/10 active:scale-[.99]" onClick={onOpen}>
+    <button className="card cv-auto mb-0 block w-full text-left transition hover:border-white/10 active:scale-[.99]" onClick={onOpen}>
       <div className="mb-3 flex items-center gap-3">
         <span className="relative grid h-11 w-11 shrink-0 place-items-center rounded-full text-sm font-black" style={avatarStyle(s.AdSoyad)}>
           {initials(s.AdSoyad)}
@@ -646,18 +649,17 @@ function Settings({ data, onAvail }: { data: CoachDashboard; onAvail: (a: Availa
       </div>
 
       <div className="card">
-        <b className="mb-1 block">🔐 Hesap bilgileri</b>
+        <b className="mb-1 block">🔐 Hesap</b>
         <p className="mb-3 text-xs text-neutral-400">
-          Kullanıcı adın: <b className="text-neutral-200">{data.username ?? "—"}</b>
-          {data.credsDefault ? (
-            <>
-              {" "}
-              · şifre: <b className="font-mono text-neutral-200">admin123</b> (varsayılan)
-            </>
-          ) : null}
-          . İstersen buradan değiştirebilirsin; değiştirdiğinde diğer cihazlardaki antrenör oturumları kapanır.
+          {data.isAdmin ? "Yönetici" : "Hoca"}: <b className="text-neutral-200">{data.username ?? "—"}</b>
         </p>
-        {demo ? <p className="text-xs text-neutral-500">Deneme modunda hesap değiştirilemez.</p> : <AccountForm initialUser={data.username} onDone={() => {}} />}
+        {data.isAdmin ? (
+          <p className="text-xs text-neutral-500">Yönetici şifresi yalnızca Apps Script&apos;teki Code.gs dosyasından (YONETICI_SIFRE satırı) değiştirilir.</p>
+        ) : demo ? (
+          <p className="text-xs text-neutral-500">Deneme modunda şifre değiştirilemez.</p>
+        ) : (
+          <AccountForm initialUser={data.username} onDone={() => {}} />
+        )}
       </div>
       </div>
 
@@ -686,16 +688,16 @@ function Settings({ data, onAvail }: { data: CoachDashboard; onAvail: (a: Availa
 /** Kullanıcı adı / şifre belirleme formu (ilk kurulum ve Ayarlar) */
 function AccountForm({ initialUser, onDone }: { initialUser?: string; onDone: () => void }) {
   const [f, setF] = useState({ currentPassword: "", newUsername: initialUser ?? "", newPassword: "", repeat: "" });
+  void f.newUsername;
   const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
   const type = show ? "text" : "password";
   async function save() {
     if (busy) return;
-    if (f.newUsername.trim().length < 3) return toast("Kullanıcı adı en az 3 karakter olmalı.", true);
     if (f.newPassword.length < 6) return toast("Şifre en az 6 karakter olmalı.", true);
     if (f.newPassword !== f.repeat) return toast("Şifreler aynı değil.", true);
     setBusy(true);
-    const r = await run(() => api<{ username: string }>("coach.changeCredentials", { currentPassword: f.currentPassword, newUsername: f.newUsername.trim(), newPassword: f.newPassword }), "Hesap bilgileri kaydedildi ✓");
+    const r = await run(() => api<{ username: string }>("coach.changeCredentials", { currentPassword: f.currentPassword, newUsername: f.newUsername.trim(), newPassword: f.newPassword }), "Şifren değiştirildi ✓");
     setBusy(false);
     if (r) {
       setF({ currentPassword: "", newUsername: r.username, newPassword: "", repeat: "" });
@@ -713,19 +715,6 @@ function AccountForm({ initialUser, onDone }: { initialUser?: string; onDone: ()
       <Field label="Mevcut şifre">
         <input className="inp" type={type} autoComplete="current-password" value={f.currentPassword} onChange={(e) => setF({ ...f, currentPassword: e.target.value })} />
       </Field>
-      <Field label="Kullanıcı adı" hint="Harf, rakam, nokta, tire. Boşluk yok. Girişte büyük/küçük harf fark etmez.">
-        <input
-          className="inp"
-          name="username"
-          autoComplete="username"
-          autoCapitalize="none"
-          autoCorrect="off"
-          spellCheck={false}
-          placeholder="ör. omerhoca"
-          value={f.newUsername}
-          onChange={(e) => setF({ ...f, newUsername: e.target.value.replace(/\s/g, "") })}
-        />
-      </Field>
       <Field label="Yeni şifre (en az 6 karakter)">
         <input className="inp" type={type} name="new-password" autoComplete="new-password" value={f.newPassword} onChange={(e) => setF({ ...f, newPassword: e.target.value })} />
       </Field>
@@ -736,7 +725,7 @@ function AccountForm({ initialUser, onDone }: { initialUser?: string; onDone: ()
         <input type="checkbox" checked={show} onChange={(e) => setShow(e.target.checked)} /> Şifreleri göster
       </label>
       <button className="pri w-full py-3" disabled={busy}>
-        {busy ? <Spinner /> : "Hesap bilgilerini kaydet"}
+        {busy ? <Spinner /> : "Şifremi değiştir"}
       </button>
     </form>
   );

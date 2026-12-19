@@ -86,7 +86,7 @@ Bu adımları sırayla yap. Her adımda ne göreceğin de yazıyor.
 ## ADIM 8: Uygulamaya bağla
 1. PT-Flow uygulamasını aç.
 2. "Sunucu bağlantısı" kutusuna bu adresi yapıştır ve **Bağlan**'a bas.
-3. **Antrenörüm** sekmesine geç. Kullanıcı adı **admin**, şifre **admin123** yaz ve gir. (İstersen sonra Ayarlar → Hesap bilgileri'nden değiştirebilirsin.)
+3. Code.gs'nin en üstündeki **YONETICI_SIFRE** satırına kendi şifreni yaz (ör. `YONETICI_SIFRE: 'GizliSifrem'`), kaydet ve dağıt. Sonra **Antrenörüm** sekmesinde kullanıcı adı **admin** ve bu şifreyle gir. **Hocalar** sekmesinden hoca ekleyebilirsin.
 4. Ayarlar'da müsait saatlerini kaydet, sonra **+ Öğrenci** ile öğrenci ekle ve çıkan 6 haneli kodu öğrenciye gönder.
 
 ---
@@ -99,7 +99,9 @@ Bu adımları sırayla yap. Her adımda ne göreceğin de yazıyor.
 | Uygulama "sunucuya ulaşılamadı" diyor | Adres `/exec` ile bitmeli (`/dev` değil). İnternet bağlantını kontrol et. |
 | Sekmeler oluşmadı | ADIM 5'i tekrar yap, izin ekranını sonuna kadar onayla. |
 | `out/index.html`'e çift tıklayınca boş sayfa | Uygulama dosyadan açılmaz; `npm run dev` ile ya da Netlify/Vercel'e yükleyerek aç. |
-| Şifremi unuttum | Apps Script'te fonksiyon listesinden **resetAdminLogin** seç → ▶ Çalıştır. Giriş `admin` / `admin123` olur. |
+| Yönetici şifresini unuttum | Code.gs'de **YONETICI_SIFRE** satırına bak / değiştir, kaydet, yeni sürüm olarak dağıt. |
+| "Çok fazla hatalı deneme" | Apps Script'te fonksiyon listesinden **resetAdminLogin** seç → ▶ Çalıştır (kilitler açılır). |
+| Her şeyi sıfırla | Fonksiyon listesinden **tumOgrencileriVeHocalariSil** → ▶ Çalıştır. Tüm öğrenciler, hocalar ve kayıtları silinir (geri alınamaz; gerekirse E-Tablo → Dosya → Sürüm geçmişi). |
 | Code.gs'yi değiştirdim | **Dağıt → Dağıtımları yönet → ✏️ → Sürüm: Yeni sürüm → Dağıt** (adres değişmez). |
 
 ## Code.gs'yi güncelleme (yeni sürüm geldiğinde)

@@ -45,7 +45,21 @@ export type Appointment = { RandevuID: string; OgrenciID: string; Tarih: string;
 export type Checkin = { ID: string; Tarih: string; OgrenciID: string; Kilo: number; BelOlcusu: number; GogusOlcusu: number; KolOlcusu: number; KalcaOlcusu: number; UykuPuani: number; EnerjiPuani: number; Not: string };
 export type Availability = { Gun: string; Baslangic: string; Bitis: string; SlotDakika: number };
 
-export type CoachDashboard = { students: StudentRow[]; appointments: Appointment[]; availability: Availability[]; credsDefault?: boolean; username?: string };
+export type CoachDashboard = {
+  students: StudentRow[];
+  appointments: Appointment[];
+  availability: Availability[];
+  credsDefault?: boolean;
+  username?: string;
+  /** Yönetici girişi: Hocalar sekmesi görünür */
+  isAdmin?: boolean;
+};
+export type CoachAccount = { ID: string; AdSoyad: string; KullaniciAdi: string; Telefon?: string; Aktif: boolean; KayitTarihi?: string };
+export type OverviewStudent = { ID: string; AdSoyad: string; ErisimKodu: string; Hedef: string; KalanDers: number; ToplamDers: number; KayitTarihi?: string; lastActivity: string };
+export type AdminOverview = {
+  admin: { ID: string; AdSoyad: string; students: OverviewStudent[] };
+  coaches: (CoachAccount & { students: OverviewStudent[] })[];
+};
 export type StudentDetail = { student: Student; durum: StudentStatus; program: ProgramItem[]; progress: Checkin[]; meals: Meal[]; workoutLogs: WorkoutLog[]; appointments: Appointment[] };
 export type StudentDashboard = {
   student: Student;
