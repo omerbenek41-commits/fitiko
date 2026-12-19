@@ -31,8 +31,9 @@ function gh(method, path, body) {
 try { gh("POST", `repos/${repo}/labels`, { name: LABEL, color: "d4c5f9", description: "Günlük otomatik testin bulgusu" }); } catch { /* zaten var */ }
 
 const open = [];
-for (let page = 1; page <= 5; page++) {
-  const batch = gh("GET", `repos/${repo}/issues?labels=${LABEL}&state=open&per_page=100&page=${page}`);
+for (let page = 1; page <= 10; page++) {
+  // Etiket filtresi yeni issue'ları birkaç dakika geç gösteriyor (ikinci çalıştırmada çift issue açılıyordu): tüm açıkları al, işaretle süz
+  const batch = gh("GET", `repos/${repo}/issues?state=open&per_page=100&page=${page}`);
   if (!Array.isArray(batch) || !batch.length) break;
   open.push(...batch.filter((x) => !x.pull_request));
   if (batch.length < 100) break;
