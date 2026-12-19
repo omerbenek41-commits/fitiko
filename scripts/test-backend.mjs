@@ -10,6 +10,7 @@ const pad = (n) => String(n).padStart(2, "0");
 const d = new Date();
 const today = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const call = (req) => rt.call({ today, now: "06:00", ...req });
+const addDaysT = (s, n) => { const x = new Date(s + "T12:00:00Z"); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
 
 console.log(rt.setup());
 const seeded = seedDemo(call);
@@ -55,13 +56,42 @@ assert.equal(stu("YANLIS", "student.dashboard", {}).ok, false);
 // Öğrenci akışı
 r = stu("kaya42", "student.dashboard", {});
 assert.ok(r.ok, r.error);
-assert.equal(r.data.meals.length, 4); // 2 öğün + 2 su satırı
+assert.equal(r.data.meals.length, 3); // 2 öğün + günün tek su satırı (su günde tek satırda toplanır)
 const sd = r.data;
 assert.ok(sd.thisWeekCheckin === null || sd.thisWeekCheckin.Tarih >= today.slice(0, 8));
 
 // Su: +250 / -250
 assert.equal(stu("KAYA42", "student.water", { Tarih: today, ml: 250 }).data, 1);
 assert.equal(stu("KAYA42", "student.water", { Tarih: today, ml: -250 }).data, 0.75);
+{
+  // Su günde tek satır: bardak eklemek yeni satır açmaz; geri almak yalnızca miktarı düşürür, sıfırlanınca satır silinir
+  const suRows = () => rt.state.sheets.OgunKayitlari.filter((x) => x[1] === sd.student.ID && x[0] === today && x[2] === "Su").length;
+  assert.equal(suRows(), 1);
+  assert.equal(stu("KAYA42", "student.water", { Tarih: today, ml: 500 }).data, 1.25);
+  assert.equal(suRows(), 1);
+  assert.equal(stu("KAYA42", "student.water", { Tarih: today, ml: -2000 }).data, 0);
+  assert.equal(suRows(), 0);
+  assert.equal(stu("KAYA42", "student.water", { Tarih: today, ml: -250 }).data, 0, "su yokken geri almak hata vermez");
+  assert.equal(stu("KAYA42", "student.water", { Tarih: today, ml: 750 }).data, 0.75);
+  // Eski sürümden kalan çoklu su satırları toplamda sayılır; geri alma en son satırdan düşer
+  const y = addDaysT(today, -1);
+  const before = stu("KAYA42", "student.dashboard", { date: y }).data.meals.filter((x) => x.OgunTipi === "Su").reduce((a, x) => a + x.SuLitre, 0);
+  rt.state.sheets.OgunKayitlari.push([y, sd.student.ID, "Su", "250 ml su", 0, 0, 0.25, "wold1", y + "T08:00:00Z", ""], [y, sd.student.ID, "Su", "250 ml su", 0, 0, 0.25, "wold2", y + "T09:00:00Z", ""]);
+  rt.state.props.DATA_VER = "t" + Math.random();
+  assert.equal(stu("KAYA42", "student.water", { Tarih: y, ml: 250 }).data, Math.round((before + 0.75) * 1000) / 1000);
+}
+
+// Son 14 günün kayıtları dashboard'da: ön yüz gün değiştirirken sunucuyu beklemez
+{
+  const h = stu("KAYA42", "student.dashboard", {}).data.history;
+  assert.ok(h && h.from === addDaysT(today, -13), "history.from");
+  assert.ok(h.meals.length > 0 && h.meals.every((x) => x.Tarih >= h.from && x.Tarih <= today && x.OgrenciID === sd.student.ID));
+  assert.ok(h.workoutLogs.every((x) => x.Tarih >= h.from && x.Tarih <= today));
+  const y = addDaysT(today, -2);
+  const real = stu("KAYA42", "student.dashboard", { date: y }).data;
+  assert.deepEqual(h.meals.filter((x) => x.Tarih === y).map((x) => x.KayitID).sort(), real.meals.map((x) => x.KayitID).sort(), "history ile o günün gerçek kayıtları aynı");
+  assert.deepEqual(h.workoutLogs.filter((x) => x.Tarih === y).map((x) => x.HareketID).sort(), real.workoutLogs.map((x) => x.HareketID).sort());
+}
 
 // Öğün ekle / sil
 const m = stu("KAYA42", "student.addMeal", { Tarih: today, OgunTipi: "Akşam", Aciklama: "Köfte", Kalori: 450, Protein: 30 }).data;
@@ -190,12 +220,13 @@ assert.ok(!Object.values(rt.state.props).includes("guclu-sifre"), "şifre düz m
 const nl2 = call({ action: "login", data: { role: "coach", username: "ömer", password: "guclu-sifre" } });
 assert.ok(!nl2.ok); // hâlâ kilitli; kilidi kaldırıp devam et
 rt.state.props.LOGIN_LOCK_UNTIL = "0";
+const mealsBefore = stu("KAYA42", "student.dashboard", {}).data.meals.length;
 for (let i = 0; i < 1100; i++) {
-  const x = stu("KAYA42", "student.water", { Tarih: today, ml: 250 });
-  if (!x.ok) throw new Error("su kaydı " + i + ": " + x.error);
+  const x = stu("KAYA42", "student.addMeal", { Tarih: today, OgunTipi: "Ara Öğün", Aciklama: "Elma " + i, Kalori: 50, Protein: 0 });
+  if (!x.ok) throw new Error("öğün kaydı " + i + ": " + x.error);
 }
 assert.ok(rt.state.max.OgunKayitlari > 1000);
-assert.equal(stu("KAYA42", "student.dashboard", {}).data.meals.filter((m) => m.OgunTipi === "Su").length, 1102);
+assert.equal(stu("KAYA42", "student.dashboard", {}).data.meals.length, mealsBefore + 1100);
 
 // Öğün fotoğrafı (Drive olmayan ortamda küçük resim doğrudan saklanır), fotoğraflı/açıklamasız öğün
 const img = "data:image/jpeg;base64," + "A".repeat(400);
@@ -205,6 +236,7 @@ assert.equal(pm.data.Foto, img);
 assert.equal(pm.data.Aciklama, "Fotoğraflı öğün");
 assert.equal(stu("AYDN18", "student.addMeal", { Tarih: today, OgunTipi: "Akşam", Foto: "javascript:alert(1)" }).ok, false);
 assert.equal(stu("AYDN18", "student.addMeal", { Tarih: today, OgunTipi: "Akşam", Aciklama: "" }).ok, false);
+assert.match(stu("AYDN18", "student.addMeal", { Tarih: today, OgunTipi: "Gece", Foto: img }).error, /Öğün tipi/, "geçersiz öğün fotoğraf yüklenmeden reddedilir");
 const sd2 = stu("AYDN18", "student.dashboard", {}).data;
 assert.ok(sd2.meals.some((m) => m.Foto === img));
 assert.ok(sd2.recent[today] && sd2.recent[today].kcal >= 450, "son günler özeti");

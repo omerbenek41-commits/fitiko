@@ -85,6 +85,7 @@ function resetAdminLogin() {
  * ============================================================ */
 
 let MEMO_ = {};
+let PHOTO_ = null; // kilit dışında Drive'a yüklenmiş öğün fotoğrafının adresi (yalnızca sunucu doldurur)
 let PSNAP_ = null; // istek boyunca betik özelliklerinin anlık kopyası (her okuma ayrı bir ağ çağrısı olmasın)
 let REQ_ = {};
 
@@ -114,6 +115,13 @@ const ACTIONS = {
   'student.cancelAppointment': studentCancelAppointment_,
   'student.checkin': studentCheckin_,
 };
+/** Kilit alınmadan önce çalışan hazırlık adımları */
+const PRE_LOCK = {
+  'student.addMeal': (d, ctx) => {
+    mealCheck_(d);
+    if (d.Foto) PHOTO_ = savePhoto_(d.Foto, ctx.student);
+  },
+};
 const READ_ONLY = { 'ping': 1, 'coach.dashboard': 1, 'coach.studentDetail': 1, 'coach.details': 1, 'student.dashboard': 1 };
 
 /** Okuma sonuçları CacheService'te 10 dk tutulur; herhangi bir yazma işlemi DATA_VER'i değiştirip önbelleği geçersiz kılar. */
@@ -122,6 +130,7 @@ const NO_BUMP = { 'ping': 1, 'login': 1 };
 
 function handle_(req) {
   MEMO_ = {};
+  PHOTO_ = null;
   PSNAP_ = null;
   REQ_ = req || {};
   try {
@@ -151,7 +160,11 @@ function handle_(req) {
       return text_('{"ok":true,"data":' + str + '}');
     }
 
-    const run = () => fn(REQ_.data || {}, auth());
+    const input = REQ_.data || {};
+    // Yavaş, kilit gerektirmeyen hazırlık (ör. öğün fotoğrafını Drive'a yüklemek) kilit alınmadan yapılır:
+    // birkaç saniyelik yükleme sırasında diğer öğrencilerin ve antrenörün kayıtları beklemez.
+    if (PRE_LOCK[action]) PRE_LOCK[action](input, auth());
+    const run = () => fn(input, auth());
     const data = READ_ONLY[action] ? run() : withLock_(() => {
       const r = run();
       if (!NO_BUMP[action]) setProp_('DATA_VER', Date.now().toString(36) + Math.random().toString(36).slice(2, 6));
@@ -159,6 +172,8 @@ function handle_(req) {
     });
     return json_({ ok: true, data: data === undefined ? null : data });
   } catch (err) {
+    // Kilit dışında yüklenen fotoğraf bir kayda bağlanamadıysa (kilit zaman aşımı, yazma hatası) Drive'da sahipsiz kalmasın
+    if (PHOTO_) trashPhoto_(PHOTO_);
     const msg = err && err.userMessage ? err.userMessage : 'Sunucu hatası: ' + (err && err.message ? err.message : String(err));
     return json_({ ok: false, error: msg });
   }
@@ -265,12 +280,22 @@ function table_(name) {
   const sh = ss_().getSheetByName(name);
   const values = sh.getDataRange().getValues();
   const headers = (values[0] || []).map(String);
+  // Sütun türü bir kez belirlenir (her hücrede NUMERIC/TIME_COLS listesinde arama yapılmasın; büyük sekmelerde belirgin hız)
+  const cols = [];
+  headers.forEach((h, j) => { if (h) cols.push([j, h, NUMERIC.indexOf(h) > -1 ? 1 : TIME_COLS.indexOf(h) > -1 ? 2 : 0]); });
   const rows = [];
   for (let i = 1; i < values.length; i++) {
     const r = values[i];
-    if (r.every((v) => v === '' || v === null)) continue;
+    let empty = true;
+    for (let j = 0; j < r.length; j++) { if (r[j] !== '' && r[j] !== null) { empty = false; break; } }
+    if (empty) continue;
     const o = { _row: i + 1 };
-    headers.forEach((h, j) => { if (h) o[h] = norm_(h, r[j]); });
+    for (let c = 0; c < cols.length; c++) {
+      const j = cols[c][0], h = cols[c][1], kind = cols[c][2], v = r[j];
+      if (kind === 0 && typeof v === 'string') o[h] = v; // en sık durum: düz metin
+      else if (kind === 1 && typeof v === 'number') o[h] = isFinite(v) ? v : 0;
+      else o[h] = norm_(h, v);
+    }
     rows.push(o);
   }
   MEMO_[name] = { sh: sh, headers: headers, rows: rows };
@@ -861,21 +886,33 @@ function studentDashboard_(d, ctx) {
     progress: progress,
     lastLogs: lastLogs_(st.ID, date),
     recent: recentDays_(st.ID, today, 14),
+    // Son 14 günün kayıtları: ön yüz gün şeridinde başka güne geçerken ekranı sunucuyu beklemeden doldurur
+    history: {
+      from: addDays_(today, -13),
+      meals: mine('OgunKayitlari').filter((r) => r.Tarih >= addDays_(today, -13) && r.Tarih <= today).map(clean_),
+      workoutLogs: mine('AntrenmanKayitlari').filter((r) => r.Tarih >= addDays_(today, -13) && r.Tarih <= today).map(clean_),
+    },
     thisWeekCheckin: progress.filter((p) => p.Tarih >= ws && p.Tarih <= addDays_(ws, 6)).pop() || null,
   };
 }
 
-function studentAddMeal_(d, ctx) {
+function mealCheck_(d) {
   if (MEALS.indexOf(d.OgunTipi) === -1) fail_('Öğün tipi seçin.');
   const desc = String(d.Aciklama || '').trim() || (d.Foto ? 'Fotoğraflı öğün' : '');
   if (!desc) fail_('Ne yediğini yaz veya fotoğraf ekle.');
-  const foto = d.Foto ? savePhoto_(d.Foto, ctx.student) : '';
+  return desc;
+}
+
+function studentAddMeal_(d, ctx) {
+  const desc = mealCheck_(d);
+  const foto = PHOTO_ !== null ? PHOTO_ : d.Foto ? savePhoto_(d.Foto, ctx.student) : '';
   const o = {
     KayitID: id_('m'), Tarih: isYmd_(d.Tarih) ? d.Tarih : today_(), OgrenciID: ctx.student.ID, OgunTipi: d.OgunTipi,
     Aciklama: desc.slice(0, 200), Kalori: Math.round(num_(d.Kalori, 0, 5000, 0)), Protein: Math.round(num_(d.Protein, 0, 500, 0) * 10) / 10,
     SuLitre: 0, Zaman: stamp_(), Foto: foto,
   };
   insert_('OgunKayitlari', [o]);
+  PHOTO_ = null; // fotoğraf artık bir kayda bağlı
   return o;
 }
 
@@ -892,11 +929,23 @@ function studentWater_(d, ctx) {
   const date = isYmd_(d.Tarih) ? d.Tarih : today_();
   const ml = Math.round(num_(d.ml, -2000, 2000, 250));
   const mineToday = () => table_('OgunKayitlari').rows.filter((m) => m.OgrenciID === ctx.student.ID && m.Tarih === date && m.OgunTipi === 'Su');
+  // Su, öğrenci başına günde tek satırda toplanır (her bardak ayrı satır olunca sekme hızla büyüyor ve her istek
+  // yavaşlıyordu). Eski sürümden kalan çoklu su satırları da toplamda sayılmaya devam eder.
+  const list = mineToday().sort((a, b) => String(a.Zaman).localeCompare(String(b.Zaman)));
+  const last = list[list.length - 1];
+  const setWater = (r, litre) => {
+    r.SuLitre = Math.round(litre * 1000) / 1000;
+    r.Aciklama = Math.round(r.SuLitre * 1000) + ' ml su';
+    r.Zaman = stamp_();
+    update_('OgunKayitlari', r);
+  };
   if (ml > 0) {
-    insert_('OgunKayitlari', [{ KayitID: id_('w'), Tarih: date, OgrenciID: ctx.student.ID, OgunTipi: 'Su', Aciklama: ml + ' ml su', Kalori: 0, Protein: 0, SuLitre: ml / 1000, Zaman: stamp_() }]);
-  } else if (ml < 0) {
-    const list = mineToday().sort((a, b) => String(a.Zaman).localeCompare(String(b.Zaman)));
-    if (list.length) delete_('OgunKayitlari', [list[list.length - 1]]);
+    if (last) setWater(last, last.SuLitre + ml / 1000);
+    else insert_('OgunKayitlari', [{ KayitID: id_('w'), Tarih: date, OgrenciID: ctx.student.ID, OgunTipi: 'Su', Aciklama: ml + ' ml su', Kalori: 0, Protein: 0, SuLitre: ml / 1000, Zaman: stamp_() }]);
+  } else if (ml < 0 && last) {
+    const left = last.SuLitre + ml / 1000;
+    if (left > 0.0005) setWater(last, left);
+    else delete_('OgunKayitlari', [last]);
   }
   return Math.round(mineToday().reduce((s, m) => s + m.SuLitre, 0) * 1000) / 1000;
 }

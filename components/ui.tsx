@@ -384,7 +384,7 @@ export function BottomNav<T extends string>({ items, value, onChange, className 
   if (kb) return null;
   return (
     <nav
-      className={`bottom-nav fixed bottom-0 left-0 right-0 z-20 mx-auto grid max-w-2xl border-t border-white/5 bg-[#0d0f0e]/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl ${className}`}
+      className={`bottom-nav fixed bottom-0 left-0 right-0 z-20 mx-auto grid max-w-2xl border-t border-white/5 bg-[#0d0f0e]/[.97] pb-[env(safe-area-inset-bottom)] ${className}`}
       // minmax(0,1fr): sütunlar etiket uzunluğundan bağımsız olarak her zaman eşit genişlikte kalır
       style={{ gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` }}
     >
@@ -461,6 +461,9 @@ export function PhotoViewer({ src, caption, onClose }: { src: string; caption?: 
 }
 
 /** Seçilen görseli tarayıcıda küçültüp JPEG data URL'ye çevirir (yükleme hızlı olsun, kota dolmasın) */
+/** Listelerdeki küçük öğün resimleri için Drive'dan küçük boy iste (tam boy 1200 px yalnızca büyütünce yüklenir) */
+export const thumb = (url: string, w = 200) => url.replace(/([?&]sz=)w\d+/, `$1w${w}`);
+
 export async function compressImage(file: File, maxSide = 1080, quality = 0.72): Promise<string> {
   const url = URL.createObjectURL(file);
   try {

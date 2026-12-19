@@ -4,7 +4,7 @@ import { api, getConn, pendingWrites } from "@/lib/api";
 import { FOODS } from "@/lib/foods";
 import { addDays, dayName, prettyDay, SHORT, today } from "@/lib/date";
 import { MEALS, type Meal } from "@/lib/types";
-import { AsyncButton, Bar, Field, PhotoViewer, Sheet, compressImage, run, toast } from "../ui";
+import { AsyncButton, Bar, Field, PhotoViewer, Sheet, compressImage, run, thumb, toast } from "../ui";
 import { ICamera, IChevR, IDrop, IImage, IMinus, IPlus, ITrash, IX } from "../icons";
 import { type Ctx, waterGoal } from "./StudentApp";
 
@@ -32,9 +32,14 @@ export default function Meals({ ctx }: { ctx: Ctx }) {
     const tmp: Meal = { KayitID: "tmp" + Date.now() + Math.random(), Tarih: date, OgrenciID: s.ID, OgunTipi: "Su", Aciklama: "", Kalori: 0, Protein: 0, SuLitre: ml / 1000, Zaman: new Date().toISOString() };
     if (ml > 0) ctx.update((d) => ({ ...d, meals: [...d.meals, tmp] }));
     else {
-      const lastW = [...data.meals].reverse().find((m) => m.OgunTipi === "Su");
-      if (!lastW) return;
-      ctx.update((d) => ({ ...d, meals: d.meals.filter((m) => m.KayitID !== lastW.KayitID) }));
+      if (!data.meals.some((m) => m.OgunTipi === "Su")) return;
+      // Sunucu suyu günde tek satırda toplar: geri almada satırın tamamı değil, yalnızca bu miktar düşer
+      ctx.update((d) => {
+        const lastW = [...d.meals].reverse().find((m) => m.OgunTipi === "Su");
+        if (!lastW) return d;
+        const left = Math.round((lastW.SuLitre + ml / 1000) * 1000) / 1000;
+        return { ...d, meals: left > 0.0005 ? d.meals.map((m) => (m.KayitID === lastW.KayitID ? { ...m, SuLitre: left } : m)) : d.meals.filter((m) => m.KayitID !== lastW.KayitID) };
+      });
     }
     navigator.vibrate?.(10);
     await run(() => api("student.water", { Tarih: date, ml }));
@@ -161,7 +166,7 @@ export default function Meals({ ctx }: { ctx: Ctx }) {
                   {m.Foto ? (
                     <button className="h-12 w-12 shrink-0 overflow-hidden rounded-xl bg-neutral-800" onClick={() => setPhoto(m)} aria-label="Fotoğrafı büyüt">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={m.Foto} alt="" className="h-full w-full object-cover" referrerPolicy="no-referrer" loading="lazy" />
+                      <img src={thumb(m.Foto)} alt="" className="h-full w-full object-cover" referrerPolicy="no-referrer" loading="lazy" decoding="async" />
                     </button>
                   ) : (
                     <span className="grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-neutral-800/60 text-neutral-500">
