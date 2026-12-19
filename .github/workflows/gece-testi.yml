@@ -1,0 +1,91 @@
+# Fitiko gece testi — ücretsiz GitHub Actions.
+# Her gece main'deki kodu (apps-script/Code.gs) 20 kişiyle (5 antrenör + 15 öğrenci) bellekteki
+# sahte E-Tabloda çalıştırır. Canlı tabloya ve Apps Script dağıtımına dokunmaz, issue açmaz.
+# Sonuç gunluk-test-sonuc dalına yazılır (son.md + gecmis/TARİH/).
+name: Gece testi (20 kullanıcı)
+
+on:
+  schedule:
+    - cron: "17 0 * * *" # her gece 03:17 (İstanbul)
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: gece-testi
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Test dosyalarını al (gunluk-test dalı)
+        run: |
+          git fetch --depth 1 origin gunluk-test
+          git checkout FETCH_HEAD -- gunluk-test
+
+      - name: Backend testleri
+        id: backend
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          npm test 2>&1 | tee backend.log
+
+      - name: 20 kullanıcı eşzamanlı test
+        id: canli
+        continue-on-error: true
+        env:
+          FITIKO_ANTRENOR: "5"
+          FITIKO_OGRENCI_BASINA: "3"
+        run: node gunluk-test/canli-test.mjs
+
+      - name: Raporu hazırla
+        if: always()
+        run: |
+          mkdir -p rapor
+          cp gunluk-test/sonuc/son.md gunluk-test/sonuc/son.json rapor/ 2>/dev/null || echo "# Test raporu üretilemedi" > rapor/son.md
+          tail -n 40 backend.log > rapor/backend.log 2>/dev/null || true
+          {
+            echo "tarih: $(TZ=Europe/Istanbul date '+%F %H:%M')"
+            echo "commit: $GITHUB_SHA"
+            echo "backend: ${{ steps.backend.outcome }}"
+            echo "canli: ${{ steps.canli.outcome }}"
+            echo "run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          } > rapor/durum.txt
+          cat rapor/son.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Raporu gunluk-test-sonuc dalına kaydet
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tarih=$(TZ=Europe/Istanbul date +%F)
+          url="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}"
+          if ! git clone -q --depth 1 --branch gunluk-test-sonuc "$url" sonuc-dali 2>/dev/null; then
+            mkdir sonuc-dali && git -C sonuc-dali init -q -b gunluk-test-sonuc && git -C sonuc-dali remote add origin "$url"
+            # Bu dal yalnızca rapor tutar; Vercel bu dal için dağıtım yapmasın
+            echo '{ "git": { "deploymentEnabled": false } }' > sonuc-dali/vercel.json
+          fi
+          mkdir -p "sonuc-dali/gecmis/$tarih"
+          cp rapor/* sonuc-dali/
+          cp rapor/* "sonuc-dali/gecmis/$tarih/"
+          cd sonuc-dali
+          git config user.name "fitiko-gece-testi"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -qm "Gece testi $tarih" || exit 0
+          git push -q origin gunluk-test-sonuc
+
+      - name: Hata varsa işi kırmızı göster
+        if: steps.backend.outcome == 'failure' || steps.canli.outcome == 'failure'
+        run: exit 1
