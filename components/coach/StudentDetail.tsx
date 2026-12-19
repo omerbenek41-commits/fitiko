@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { api } from "@/lib/api";
 import { addDays, prettyDay, shortDate, today } from "@/lib/date";
 import { STATUS_CLS, STATUS_LABEL, type Appointment, type Availability, type Checkin, type Meal, type Student, type StudentDetail as Detail } from "@/lib/types";
-import { AsyncButton, Bar, BarChart, Empty, ErrorBox, Field, LineChart, PhotoViewer, Sheet, Skeleton, Stars, Tabs, copyText, run, useCached } from "../ui";
+import { AsyncButton, Bar, BarChart, Empty, ErrorBox, Field, LineChart, PhotoViewer, Sheet, Skeleton, Stars, Tabs, copyText, run, thumb, useCached } from "../ui";
 import NewAppointment from "./NewAppointment";
 import { IChevL, IPlus } from "../icons";
 import ProgramEditor from "./ProgramEditor";
@@ -191,7 +191,7 @@ function Nutrition({ data, onSaved }: { data: Detail; onSaved: (s: Student) => v
             {photos.map((m) => (
               <button key={m.KayitID} className="relative h-28 w-28 shrink-0 overflow-hidden rounded-2xl bg-neutral-800" onClick={() => setPhoto(m)}>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={m.Foto} alt="" className="h-full w-full object-cover" referrerPolicy="no-referrer" loading="lazy" decoding="async" />
+                <img src={thumb(m.Foto, 320)} alt="" className="h-full w-full object-cover" referrerPolicy="no-referrer" loading="lazy" decoding="async" />
                 <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 to-transparent px-2 pb-1.5 pt-4 text-left text-[10px] leading-tight text-white">
                   {prettyDay(m.Tarih, false)} · {m.OgunTipi}
                   <br />
@@ -267,7 +267,7 @@ function Nutrition({ data, onSaved }: { data: Detail; onSaved: (s: Student) => v
                   {m.Foto && (
                     <button className="h-11 w-11 shrink-0 overflow-hidden rounded-lg bg-neutral-800" onClick={() => setPhoto(m)} aria-label="Fotoğrafı büyüt">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={m.Foto} alt="" className="h-full w-full object-cover" referrerPolicy="no-referrer" loading="lazy" decoding="async" />
+                      <img src={thumb(m.Foto)} alt="" className="h-full w-full object-cover" referrerPolicy="no-referrer" loading="lazy" decoding="async" />
                     </button>
                   )}
                   <span className="min-w-0 flex-1">

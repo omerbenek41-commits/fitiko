@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { setSession } from "@/lib/api";
+import { cacheKey, peek, remember, setSession } from "@/lib/api";
 import { addDays, dayName, longToday, nowHm, prettyDay, today, WEEK } from "@/lib/date";
 import type { StudentDashboard } from "@/lib/types";
 import { Bar, BottomNav, ErrorBox, Ring, Rings, Skeleton, useCached } from "../ui";
@@ -23,12 +23,29 @@ export type Ctx = {
 
 export const waterGoal = (kg: number) => (kg > 0 ? Math.min(4, Math.max(1.5, Math.round((kg * 0.035) / 0.25) * 0.25)) : 2.5);
 
+/** Sunucunun gönderdiği son 14 günlük kayıtlardan başka bir günün ekranını hazırlar (sunucu beklenmez) */
+function dayFromHistory(d: StudentDashboard, date: string): StudentDashboard | null {
+  const h = d.history;
+  if (!h || date < h.from || date > today()) return null;
+  return { ...d, date, meals: h.meals.filter((m) => m.Tarih === date), workoutLogs: h.workoutLogs.filter((l) => l.Tarih === date) };
+}
+
 export default function StudentApp() {
-  const [date, setDate] = useState(today());
+  const [date, setDateRaw] = useState(today());
   const { data, setData, error, reload } = useCached<StudentDashboard>("student.dashboard", { date }, true);
   const [tab, setTab] = useState<Tab>("home");
   const latest = useRef(data);
   latest.current = data;
+  // Gün değişince: o günün önbellekte kaydı yoksa son 14 günlük veriden anında hazırla; tazesi arkada gelir.
+  // Önceden her gün dokunuşu sunucu yanıtına (1-3 sn) kadar soluk, dokunulamaz bir ekran gösteriyordu.
+  const setDate = (d: string) => {
+    const key = cacheKey("student.dashboard", { date: d });
+    if (latest.current && !peek(key)) {
+      const v = dayFromHistory(latest.current, d);
+      if (v) remember(key, v);
+    }
+    setDateRaw(d);
+  };
 
   useEffect(() => {
     window.scrollTo(0, 0);
