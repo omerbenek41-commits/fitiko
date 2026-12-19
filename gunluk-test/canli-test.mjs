@@ -54,7 +54,8 @@ const adminLogin = call("yönetici", { action: "login", data: { role: "coach", u
 const adminToken = adminLogin.data && adminLogin.data.token;
 const admin = (action, data, o) => call("yönetici", { action, token: adminToken, data }, o);
 
-const COACHES = 5, PER_COACH = 2;
+// Kullanıcı sayısı ortam değişkeniyle ayarlanır (gece işi 5 antrenör × 3 öğrenci = 20 kişi çalıştırır)
+const COACHES = Math.max(2, +process.env.FITIKO_ANTRENOR || 5), PER_COACH = Math.max(1, +process.env.FITIKO_OGRENCI_BASINA || 2);
 const coaches = [];
 for (let i = 1; i <= COACHES; i++) {
   const r = admin("admin.saveCoach", { coach: { AdSoyad: `Test Hoca ${i}`, KullaniciAdi: `testhoca${i}`, Sifre: `test-sifre-${i}`, Telefon: "" } });
@@ -151,13 +152,13 @@ call("yabancı", { action: "student.dashboard", code: "YANLIS", data: {} }, { ex
   if (counts.length !== COACHES || counts.some((n) => n !== PER_COACH)) finding("yonetici-ozet", "hata", "Yönetici özetinde hoca/öğrenci sayısı yanlış", `Görülen: ${JSON.stringify(counts)}`);
 }
 
-// ---- 6. Eşzamanlılık: 15 kişi aynı anda yazarsa (Apps Script yazmaları tek kilitte sıraya girer) ----
+// ---- 6. Eşzamanlılık: herkes aynı anda yazarsa (Apps Script yazmaları tek kilitte sıraya girer) ----
 const lastWrite = {};
 for (const r of records) if (r.lockHeld > 0 && r.phase === "akış") lastWrite[r.who] = Math.max(lastWrite[r.who] || 0, r.lockHeld);
 const queue = Object.values(lastWrite).sort((a, b) => b - a);
 const burstWait = Math.round(queue.reduce((a, b) => a + b, 0) - (queue[queue.length - 1] || 0));
 if (burstWait > LIMITS.lockWaitMs * 0.5) finding("kilit-kuyrugu", "risk", "Aynı anda yazan kullanıcılar kilitte uzun bekliyor",
-  `15 kişi aynı anda kayıt yaparsa sondaki ~${burstWait} ms bekler (sınır ${LIMITS.lockWaitMs} ms, aşılırsa "Sunucu hatası").`);
+  `${queue.length} kişi aynı anda kayıt yaparsa sondaki ~${burstWait} ms bekler (sınır ${LIMITS.lockWaitMs} ms, aşılırsa "Sunucu hatası").`);
 
 // ---- 7. 30 gün sonra: tablo büyüyünce panel ne kadar yavaşlar (yalnızca bellekte) ----
 {
@@ -202,10 +203,10 @@ if (g["coach.dashboard"] && base["coach.dashboard"] && g["coach.dashboard"].p95 
     `Kilit ~${ms} ms tutuluyor; bu sırada diğer kullanıcıların kayıtları bekliyor. Okuma işlemi kilit dışında çalışabilir.`);
 }
 
-// Günlük kota tahmini: 10 öğrenci günde ~12, 5 antrenör günde ~30 istek atarsa
+// Günlük kota tahmini: her öğrenci günde ~12, her antrenör günde ~30 istek atarsa
 const propOps = (r) => Object.entries(r.ops).filter(([k]) => k.startsWith("Properties.")).reduce((a, [, n]) => a + n, 0);
 const propsPerReq = flow.reduce((a, r) => a + propOps(r), 0) / flow.length;
-const reqPerDay = 10 * 12 + 5 * 30;
+const reqPerDay = students.length * 12 + COACHES * 30;
 const projected = Math.round(propsPerReq * reqPerDay);
 const perUserCap = Math.floor(LIMITS.propsPerDay / (propsPerReq * 20)); // 20 istek/kullanıcı/gün varsayımıyla
 if (projected > LIMITS.propsPerDay * 0.5) finding("kota-properties", "risk", "Günlük Properties kotasına yaklaşılıyor", `Tahmini ${projected}/gün (sınır ${LIMITS.propsPerDay}).`);
@@ -214,7 +215,7 @@ const errors = flow.filter((r) => !r.ok && !r.expectFail).length;
 const wall = Math.round(performance.now() - t0);
 const result = {
   app: "fitiko", date: new Date().toISOString(), users: { coaches: COACHES, students: students.length },
-  requests: records.length, errors, wallMs: wall, burstWaitMs: burstWait, propsPerReq: +propsPerReq.toFixed(2), propsProjectedPerDay: projected, usersBeforePropsQuota: perUserCap,
+  requests: records.length, errors, wallMs: wall, burstWaitMs: burstWait, burstUsers: queue.length, propsPerReq: +propsPerReq.toFixed(2), propsProjectedPerDay: projected, usersBeforePropsQuota: perUserCap,
   stats, grown, findings,
 };
 
@@ -233,7 +234,7 @@ const md = [
   "## 30 günlük veriyle",
   table(grown),
   "",
-  `Aynı anda 15 yazma: sondaki ~${burstWait} ms bekler. İstek başına ${result.propsPerReq} Properties çağrısı → günde ~${projected} (sınır ${LIMITS.propsPerDay}); bu hızla ~${perUserCap} aktif kullanıcıya kadar yeter.`,
+  `Aynı anda ${queue.length} yazma: sondaki ~${burstWait} ms bekler. İstek başına ${result.propsPerReq} Properties çağrısı → günde ~${projected} (sınır ${LIMITS.propsPerDay}); bu hızla ~${perUserCap} aktif kullanıcıya kadar yeter.`,
 ].join("\n");
 
 const out = new URL("./sonuc/", import.meta.url);
